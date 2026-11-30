@@ -78,7 +78,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
 <main>
 <h1>my-image-mcp tools</h1>
 <p class="lead">my-image-mcp gives an AI assistant (Claude, ChatGPT and other MCP clients) a toolbox of
-99 image tools built on OpenCV, libvips and ImageMagick. You don't call these tools yourself:
+100 image tools built on OpenCV, libvips and ImageMagick. You don't call these tools yourself:
 ask the assistant in plain language (for example <i>"count the coins in photo.jpg and outline them"</i>)
 and it picks the tools. This page shows what it can do.</p>
 
@@ -101,7 +101,7 @@ and it picks the tools. This page shows what it can do.</p>
     <button type="button" class="clear theme" id="theme" aria-label="Toggle dark mode">Light / dark</button>
   </div>
   <div class="row" id="chips" aria-label="Filter by functionality">
-<button type="button" class="chip" data-tag="io" title="Load, save and create images" aria-pressed="false">Input / output <span class="n">4</span></button>
+<button type="button" class="chip" data-tag="io" title="Load, save and create images" aria-pressed="false">Input / output <span class="n">5</span></button>
 <button type="button" class="chip" data-tag="color" title="Color spaces, channels, brightness, contrast, grading" aria-pressed="false">Color &amp; tone <span class="n">14</span></button>
 <button type="button" class="chip" data-tag="enhance" title="Sharpen, denoise, fix exposure, remove defects" aria-pressed="false">Enhance &amp; repair <span class="n">8</span></button>
 <button type="button" class="chip" data-tag="filter" title="Blur, convolution and other pixel filters" aria-pressed="false">Filters <span class="n">6</span></button>
@@ -126,7 +126,7 @@ and it picks the tools. This page shows what it can do.</p>
 <button type="button" class="chip" data-tag="advanced" title="Direct access to the rest of the OpenCV library" aria-pressed="false">Advanced (OpenCV) <span class="n">4</span></button>
   </div>
   <div class="row be-row"><span class="status">Backend:</span>
-<label><input type="checkbox" class="be" value="OpenCV" checked> OpenCV <span class="n">86</span></label>
+<label><input type="checkbox" class="be" value="OpenCV" checked> OpenCV <span class="n">87</span></label>
 <label><input type="checkbox" class="be" value="libvips" checked> libvips <span class="n">4</span></label>
 <label><input type="checkbox" class="be" value="ImageMagick" checked> ImageMagick <span class="n">9</span></label>
     <span class="status" id="status"></span>
@@ -163,6 +163,24 @@ quality (0-100) applies to lossy formats; png uses lossless compression. parent 
 .avif, .gif and, with ImageMagick installed, .heic, .jxl, .pdf, .psd.
 
 quality (0-100) applies to lossy formats; png uses lossless compression. Parent folders are created.</pre><table><thead><tr><th>Parameter</th><th>Type</th><th>Default</th><th>Notes</th></tr></thead><tbody><tr><td><code>image</code></td><td>text</td><td><code>required</code></td><td>Image handle (e.g. &#x27;img_1&#x27;)</td></tr><tr><td><code>path</code></td><td>text</td><td><code>required</code></td><td>File path; relative paths resolve against the server root</td></tr><tr><td><code>quality</code></td><td>integer</td><td><code>95</code></td><td></td></tr></tbody></table></details>
+</article>
+<article class="tool" id="save_animation" data-tags="io" data-backend="OpenCV" data-search="save_animation io turn a series of same-size images into an animated gif, with a display time per frame and a loop count (forever or n times). save several images as one animated gif (path must end in .gif), frames in the given order.
+
+all frames must have the same width and height (resize/crop/pad them first). gray, bgr and bgra
+frames can be mixed; alpha becomes gif on/off transparency. delay_ms is the display time of every
+frame; delays_ms (one value per frame) overrides it. browsers treat delays under 20 ms as 100 ms.
+loop: 0 = repeat forever, n = play n times. dither (0-1) smooths gradients in the 256-color palette.
+to read frames of an existing gif, use load_image(path, page=n); its &#x27;pages&#x27; field is the frame count. io">
+<header><h3><a href="#save_animation">save_animation</a></h3><span class="module">io</span><span class="backend b-opencv" title="Always available.">OpenCV</span></header>
+<p class="summary">Turn a series of same-size images into an animated GIF, with a display time per frame and a loop count (forever or N times).</p>
+<div class="tags"><button type="button" class="tag" data-tag="io">Input / output</button></div>
+<details><summary>Details and parameters</summary><pre class="desc">Save several images as one animated GIF (path must end in .gif), frames in the given order.
+
+All frames must have the same width and height (resize/crop/pad them first). Gray, BGR and BGRA
+frames can be mixed; alpha becomes GIF on/off transparency. delay_ms is the display time of every
+frame; delays_ms (one value per frame) overrides it. Browsers treat delays under 20 ms as 100 ms.
+loop: 0 = repeat forever, N = play N times. dither (0-1) smooths gradients in the 256-color palette.
+To read frames of an existing GIF, use load_image(path, page=N); its &#x27;pages&#x27; field is the frame count.</pre><table><thead><tr><th>Parameter</th><th>Type</th><th>Default</th><th>Notes</th></tr></thead><tbody><tr><td><code>frames</code></td><td>list of text</td><td><code>required</code></td><td>List of image handles (e.g. &#x27;img_1&#x27;)</td></tr><tr><td><code>path</code></td><td>text</td><td><code>required</code></td><td>File path; relative paths resolve against the server root</td></tr><tr><td><code>delay_ms</code></td><td>integer</td><td><code>100</code></td><td></td></tr><tr><td><code>delays_ms</code></td><td>list of integer (optional)</td><td><code>null</code></td><td></td></tr><tr><td><code>loop</code></td><td>integer</td><td><code>0</code></td><td></td></tr><tr><td><code>dither</code></td><td>number</td><td><code>1.0</code></td><td></td></tr></tbody></table></details>
 </article>
 <article class="tool" id="create_image" data-tags="io generate" data-backend="OpenCV" data-search="create_image io make a blank canvas of a given size and color, e.g. as a background or a mask to draw on. create a new blank image filled with a color (&#x27;#rrggbb&#x27;, a name, or &#x27;r,g,b&#x27;). io generate">
 <header><h3><a href="#create_image">create_image</a></h3><span class="module">io</span><span class="backend b-opencv" title="Always available.">OpenCV</span></header>

@@ -157,7 +157,7 @@ tool.
 
 | Module | Tools |
 |---|---|
-| io | `load_image`, `save_image`, `create_image` |
+| io | `load_image`, `save_image`, `save_animation` (animated GIF), `create_image` |
 | color | `convert_color`, `split_channels`, `merge_channels`, `brightness_contrast`, `gamma_correction`, `equalize_histogram`, `histogram`, `in_range`, `invert`, `normalize` |
 | filters | `blur`, `sharpen`, `denoise`, `canny`, `gradient`, `inpaint`, `convolve` |
 | threshold | `threshold`, `adaptive_threshold` |

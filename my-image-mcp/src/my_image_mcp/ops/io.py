@@ -118,6 +118,78 @@ def save_image(image: Img, path: OutPath, quality: int = 95) -> Result:
     return Result([], {"path": path, "file_bytes": int(buf.size)})
 
 
+_MAX_FRAMES = 1000
+
+
+@op("io")
+def save_animation(
+    frames: list[Img],
+    path: OutPath,
+    delay_ms: int = 100,
+    delays_ms: list[int] | None = None,
+    loop: int = 0,
+    dither: float = 1.0,
+) -> Result:
+    """Save several images as one animated GIF (path must end in .gif), frames in the given order.
+
+    All frames must have the same width and height (resize/crop/pad them first). Gray, BGR and BGRA
+    frames can be mixed; alpha becomes GIF on/off transparency. delay_ms is the display time of every
+    frame; delays_ms (one value per frame) overrides it. Browsers treat delays under 20 ms as 100 ms.
+    loop: 0 = repeat forever, N = play N times. dither (0-1) smooths gradients in the 256-color palette.
+    To read frames of an existing GIF, use load_image(path, page=N); its 'pages' field is the frame count."""
+    if Path(path).suffix.lower() != ".gif":
+        raise ValueError("save_animation only writes animated GIF for now; use a path ending in .gif")
+    if not _vips.AVAILABLE:
+        raise ValueError("save_animation needs libvips (pip install 'pyvips[binary]')")
+    if not frames:
+        raise ValueError("frames is empty; pass at least one image handle")
+    if len(frames) > _MAX_FRAMES:
+        raise ValueError(f"too many frames ({len(frames)}); the limit is {_MAX_FRAMES}")
+    sizes = {f.shape[:2] for f in frames}
+    if len(sizes) > 1:
+        dims = ", ".join(f"{w}x{h}" for h, w in sorted(sizes))
+        raise ValueError(f"all frames must be the same size, got {dims}; resize or pad them first")
+    if delays_ms is not None and len(delays_ms) != len(frames):
+        raise ValueError(f"delays_ms has {len(delays_ms)} values but there are {len(frames)} frames")
+    delays = [int(d) for d in (delays_ms if delays_ms is not None else [delay_ms] * len(frames))]
+    if any(d < 0 for d in delays):
+        raise ValueError("delays must be >= 0 ms")
+    if loop < 0:
+        raise ValueError("loop must be >= 0 (0 = forever)")
+    if not 0.0 <= dither <= 1.0:
+        raise ValueError("dither must be between 0 and 1")
+
+    alpha = any(f.ndim == 3 and f.shape[2] == 4 for f in frames)
+    norm = []
+    for f in frames:
+        f8 = to_uint8(f)
+        if f8.ndim == 3 and f8.shape[2] == 4:
+            norm.append(f8 if alpha else f8[:, :, :3])
+        else:
+            f8 = to_bgr(f8)
+            norm.append(cv2.cvtColor(f8, cv2.COLOR_BGR2BGRA) if alpha else f8)
+    height, width = norm[0].shape[:2]
+    # libvips animations are one tall image of stacked frames plus page-height/delay/loop metadata
+    v = _vips.to_vips(np.ascontiguousarray(np.concatenate(norm, axis=0))).copy()
+    v.set_type(_vips.pyvips.GValue.gint_type, "page-height", height)
+    v.set_type(_vips.pyvips.GValue.array_int_type, "delay", delays)
+    v.set_type(_vips.pyvips.GValue.gint_type, "loop", int(loop))
+    v.gifsave(path, dither=float(dither), keep_duplicate_frames=True)
+    return Result(
+        [],
+        {
+            "path": path,
+            "file_bytes": Path(path).stat().st_size,
+            "frames": len(norm),
+            "width": width,
+            "height": height,
+            "duration_ms": sum(delays),
+            "loop": int(loop),
+            "writer": "libvips",
+        },
+    )
+
+
 @op("io")
 def create_image(
     width: int,

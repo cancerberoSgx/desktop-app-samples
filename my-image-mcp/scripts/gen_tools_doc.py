@@ -55,6 +55,10 @@ CATALOG: dict[str, tuple[list[str], str]] = {
         ["io"],
         "Write an image to disk. The format follows the file extension (PNG, JPEG, WebP, TIFF, AVIF, GIF, and HEIC/JPEG XL/PDF/PSD with ImageMagick).",
     ),
+    "save_animation": (
+        ["io"],
+        "Turn a series of same-size images into an animated GIF, with a display time per frame and a loop count (forever or N times).",
+    ),
     "create_image": (
         ["io", "generate"],
         "Make a blank canvas of a given size and color, e.g. as a background or a mask to draw on.",

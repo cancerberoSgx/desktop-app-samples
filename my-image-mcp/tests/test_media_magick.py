@@ -60,6 +60,61 @@ def test_svg_avif_gif_via_libvips(engine, root, img):
         assert np.abs(back.astype(int) - engine.store.get(img).astype(int)).mean() < 12
 
 
+@needs_vips
+def test_save_animation_gif_round_trip(engine, root):
+    import pyvips
+
+    colors = [(0, 0, 255), (0, 255, 0), (255, 0, 0)]
+    frames = [_put(engine, np.full((30, 40, 3), c, np.uint8)) for c in colors]
+    frames[1] = _put(engine, np.full((30, 40), 128, np.uint8))  # gray frames are mixed in fine
+    args = {"frames": frames, "path": "anim.gif", "delays_ms": [50, 100, 200], "loop": 2}
+    res = engine.execute("save_animation", args)
+    assert res["frames"] == 3 and res["duration_ms"] == 350 and res["width"] == 40 and res["height"] == 30
+
+    v = pyvips.Image.new_from_file(str(root / "anim.gif"), n=-1)
+    assert v.get("n-pages") == 3 and v.get("page-height") == 30
+    assert list(v.get("delay")) == [50, 100, 200] and v.get("loop") == 2
+    res = engine.execute("load_image", {"path": "anim.gif", "page": 2})
+    assert res["pages"] == 3
+    b, g, r = (int(x) for x in _get(engine, res)[15, 20])
+    assert b > 240 and g < 15 and r < 15
+
+
+@needs_vips
+def test_save_animation_keeps_alpha_and_frame_count(engine, root):
+    import pyvips
+
+    clear = np.zeros((20, 20, 4), np.uint8)
+    red = np.zeros((20, 20, 3), np.uint8)
+    red[:] = (0, 0, 255)
+    frames = [_put(engine, clear), _put(engine, red), _put(engine, red)]  # duplicates are kept
+    engine.execute("save_animation", {"frames": frames, "path": "a.gif"})
+    v = pyvips.Image.new_from_file(str(root / "a.gif"), n=-1)
+    assert v.get("n-pages") == 3 and v.bands == 4
+    assert v.crop(0, 0, 20, 20).extract_band(3).max() == 0
+
+
+@needs_vips
+@pytest.mark.parametrize(
+    "args, msg",
+    [
+        ({"path": "a.png"}, ".gif"),
+        ({"path": "a.gif", "delays_ms": [10]}, "delays_ms"),
+        ({"path": "a.gif", "loop": -1}, "loop"),
+    ],
+)
+def test_save_animation_rejects_bad_input(engine, img, args, msg):
+    with pytest.raises(OpError, match=msg):
+        engine.execute("save_animation", {"frames": [img, img], **args})
+
+
+@needs_vips
+def test_save_animation_requires_same_size(engine, img):
+    small = _put(engine, np.zeros((10, 10, 3), np.uint8))
+    with pytest.raises(OpError, match="same size"):
+        engine.execute("save_animation", {"frames": [img, small], "path": "a.gif"})
+
+
 @needs_magick
 @pytest.mark.parametrize("ext", ["heic", "jxl", "pdf", "psd"])
 def test_magick_formats_round_trip(engine, img, ext):

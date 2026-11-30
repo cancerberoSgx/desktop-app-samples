@@ -58,6 +58,8 @@ def _args_for(engine, spec, img, contours):
             args[p.name] = contours
         elif spec.name == "save_image" and p.name == "path":
             args[p.name] = "out/saved.png"
+        elif spec.name == "save_animation" and p.name == "path":
+            args[p.name] = "out/anim.gif"
         else:
             args[p.name] = REQUIRED[p.name]
     if spec.name in ("blend", "bitwise", "difference"):

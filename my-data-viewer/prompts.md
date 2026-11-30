@@ -306,6 +306,19 @@ aur install runs but fails with "No module named 'psycopg2'"
 In File menu, add option "Open..." which allows users to select a local file like .csv, .json, parquet, sqlite db. When user open the file, the logic is exactly what the app already does on file drop.
 
 
+
+# err w lib:
+
+while running python main.py in this project errs with: 
+"ImportError: libjbig.so.2.1: cannot open shared object file: No such file or directory"
+
+I've noticed this happens only on those old projects where I excecuted pip install a long time ago. I'm in arch and probably the lib supporting wx was updated. 
+
+Can you confirm is this ? 
+
+Note: When I execute pip install, it compiles wxwidgets and takes forever, do you recommend me a way of instaling dependencies quick
+
+
 ---
 
 
