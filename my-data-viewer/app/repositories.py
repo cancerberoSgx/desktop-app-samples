@@ -4,7 +4,7 @@ from time import sleep
 from typing import List, Optional
 
 from . import drivers
-from .models import ColumnInfo, Datasource, DatasourceField, IndexInfo, Profile, QueryResult, Script
+from .models import ColumnInfo, Datasource, DatasourceField, IndexDetails, IndexInfo, Profile, QueryResult, Script
 
 CURRENT_PROFILE_SETTING_KEY = "current_profile_id"
 LAST_DATASOURCE_SETTING_KEY = "last_datasource_id"
@@ -218,6 +218,9 @@ class DatasourceRepository:
 
     def list_indexes(self, datasource: Datasource, table: str) -> List[IndexInfo]:
         return self._driver_for(datasource).list_indexes(table)
+
+    def get_index_details(self, datasource: Datasource, table: str, index: str) -> IndexDetails:
+        return self._driver_for(datasource).get_index_details(table, index)
 
     def test_connection(self, datasource: Datasource) -> None:
         self._driver_for(datasource).test_connection()

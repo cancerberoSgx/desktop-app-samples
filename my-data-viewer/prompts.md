@@ -342,6 +342,7 @@ how would you solve this problem and which column types and how would you suppor
 in the tables list, right clicking a table name have an option to copy the table name to clipboard.
 the same in the fields list and in the indexes list, right click -> copy copies the field (column) or index name
 
+when double clicking an index the index details screen is shown which display all the available information of the index, including a textarea with the create-statement in SQL format and user is able to copy it. Is this possible, any questions before start ? 
 
 
 

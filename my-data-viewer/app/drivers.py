@@ -7,7 +7,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Union
 import duckdb
 import sqlalchemy
 
-from .models import ColumnInfo, Datasource, IndexInfo, QueryResult
+from .models import ColumnInfo, Datasource, IndexColumnDetail, IndexDetails, IndexInfo, QueryResult
 
 
 class CancelToken:
@@ -123,6 +123,9 @@ class CsvDriver:
     def list_indexes(self, table: str) -> List[IndexInfo]:
         return []  # a CSV file has no indexes
 
+    def get_index_details(self, table: str, index: str) -> IndexDetails:
+        raise NotImplementedError("A CSV file has no indexes.")
+
     def test_connection(self) -> None:
         """Raises if the CSV can't be opened/parsed by DuckDB."""
         con = self._connect()
@@ -184,6 +187,9 @@ class JsonDriver:
 
     def list_indexes(self, table: str) -> List[IndexInfo]:
         return []  # a JSON file has no indexes
+
+    def get_index_details(self, table: str, index: str) -> IndexDetails:
+        raise NotImplementedError("A JSON file has no indexes.")
 
     def test_connection(self) -> None:
         """Raises if the JSON file can't be opened/parsed by DuckDB."""
@@ -267,6 +273,11 @@ class SqlAlchemyDriver:
             ]
         finally:
             engine.dispose()
+
+    def get_index_details(self, table: str, index: str) -> IndexDetails:
+        """Full metadata + CREATE statement for one index of `table` - only
+        the per-dialect subclasses know how to read their catalogs."""
+        raise NotImplementedError("Index details are not supported for this datasource type.")
 
     def test_connection(self) -> None:
         engine = self._make_engine()
@@ -355,6 +366,134 @@ class SqliteDriver(SqlAlchemyDriver):
             raise FileNotFoundError(f"SQLite file not found: {self.file_path!r}")
         return super()._make_engine()
 
+    # SQLAlchemy's sqlite get_indexes() skips the "sqlite_autoindex_*"
+    # indexes SQLite creates for PRIMARY KEY / UNIQUE constraints, so both
+    # the list and the details read SQLite's own pragmas instead. The
+    # table-valued pragma_* functions (SQLite >= 3.16) accept bound
+    # parameters, unlike the PRAGMA statement form.
+    _ORIGINS = {"c": "CREATE INDEX", "u": "UNIQUE constraint", "pk": "PRIMARY KEY constraint"}
+
+    def list_indexes(self, table: str) -> List[IndexInfo]:
+        engine = self._make_engine()
+        try:
+            with engine.connect() as conn:
+                indexes = conn.execute(
+                    sqlalchemy.text('SELECT name, "unique", origin FROM pragma_index_list(:t) ORDER BY seq DESC'),
+                    {"t": table},
+                ).mappings().all()
+                result = []
+                for index in indexes:
+                    columns = [c.expression for c in self._index_columns(conn, index["name"])]
+                    result.append(
+                        IndexInfo(
+                            name=index["name"],
+                            columns=columns,
+                            kind=self._kind_label(index["origin"], bool(index["unique"])),
+                        )
+                    )
+                return result
+        finally:
+            engine.dispose()
+
+    def get_index_details(self, table: str, index: str) -> IndexDetails:
+        engine = self._make_engine()
+        try:
+            with engine.connect() as conn:
+                info = conn.execute(
+                    sqlalchemy.text('SELECT "unique", origin, partial FROM pragma_index_list(:t) WHERE name = :i'),
+                    {"t": table, "i": index},
+                ).mappings().first()
+                if info is None:
+                    raise LookupError(f"Index {index!r} not found on table {table!r}.")
+                columns = self._index_columns(conn, index)
+                stored_sql = conn.execute(
+                    sqlalchemy.text("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = :i"),
+                    {"i": index},
+                ).scalar()
+        finally:
+            engine.dispose()
+
+        unique = bool(info["unique"])
+        origin = info["origin"]
+        predicate = ""
+        if stored_sql:
+            match = re.search(r"\)\s*WHERE\s+(.*?)\s*;?\s*$", stored_sql, re.IGNORECASE | re.DOTALL)
+            predicate = match.group(1) if match else ""
+            create_sql = stored_sql.rstrip().rstrip(";") + ";"
+        else:
+            create_sql = self._synthesize_create_sql(table, index, unique, origin, columns)
+
+        properties = [
+            ("Name", index),
+            ("Table", table),
+            ("Kind", self._kind_label(origin, unique)),
+            ("Unique", "Yes" if unique else "No"),
+            ("Created by", self._ORIGINS.get(origin, origin)),
+            ("Partial", "Yes" if info["partial"] else "No"),
+        ]
+        if predicate:
+            properties.append(("Predicate (WHERE)", predicate))
+        properties.append(("Column count", str(len(columns))))
+        return IndexDetails(name=index, table=table, properties=properties, columns=columns, create_sql=create_sql)
+
+    @staticmethod
+    def _index_columns(conn, index: str) -> List[IndexColumnDetail]:
+        rows = conn.execute(
+            sqlalchemy.text('SELECT seqno, cid, name, "desc", coll FROM pragma_index_xinfo(:i) WHERE key = 1 ORDER BY seqno'),
+            {"i": index},
+        ).mappings().all()
+        columns = []
+        for row in rows:
+            if row["cid"] == -2:
+                expression = "<expression>"  # SQLite only keeps expression text in the CREATE statement
+            elif row["cid"] == -1:
+                expression = "rowid"
+            else:
+                expression = row["name"]
+            columns.append(
+                IndexColumnDetail(
+                    position=row["seqno"] + 1,
+                    expression=expression,
+                    sort="DESC" if row["desc"] else "ASC",
+                    collation="" if (row["coll"] or "BINARY").upper() == "BINARY" else row["coll"],
+                )
+            )
+        return columns
+
+    @staticmethod
+    def _kind_label(origin: str, unique: bool) -> str:
+        if origin == "pk":
+            return "primary key"
+        if origin == "u":
+            return "unique constraint"
+        return "unique index" if unique else "index"
+
+    def _synthesize_create_sql(
+        self, table: str, index: str, unique: bool, origin: str, columns: List[IndexColumnDetail]
+    ) -> str:
+        """SQLite stores no SQL for the automatic index behind a PRIMARY
+        KEY / UNIQUE constraint - build the equivalent statement from its
+        columns, clearly marked as generated."""
+        parts = []
+        for col in columns:
+            part = _quote_ident(col.expression)
+            if col.collation:
+                part += f" COLLATE {col.collation}"
+            if col.sort == "DESC":
+                part += " DESC"
+            parts.append(part)
+        statement = (
+            f"CREATE {'UNIQUE ' if unique else ''}INDEX {_quote_ident(index)}"
+            f" ON {_quote_ident(table)} ({', '.join(parts)});"
+        )
+        return (
+            f"-- Implicit index created by a {self._ORIGINS.get(origin, origin)} on {_quote_ident(table)}.\n"
+            "-- SQLite stores no CREATE statement for it; the statement below is an\n"
+            "-- equivalent generated from its columns. Names starting with \"sqlite_\"\n"
+            "-- are reserved, so rename it before running it.\n"
+            f"{statement}"
+        )
+
 
 class PostgresDriver(SqlAlchemyDriver):
     """Postgres via SQLAlchemy + psycopg2. Accepts either a full connection
@@ -364,6 +503,207 @@ class PostgresDriver(SqlAlchemyDriver):
 
     def __init__(self, datasource: Datasource):
         super().__init__(_postgres_connection_target(datasource))
+
+    # Tables are listed via the inspector's default schema (current_schema()),
+    # so index lookups are scoped the same way. Native catalog queries are
+    # used instead of inspector.get_indexes(), which leaves out the index
+    # behind a PRIMARY KEY and doesn't expose method/size/definition etc.
+    _CONSTRAINT_KINDS = {"p": "primary key", "u": "unique constraint", "x": "exclusion constraint"}
+    _CONSTRAINT_LABELS = {"p": "PRIMARY KEY", "u": "UNIQUE", "x": "EXCLUDE"}
+
+    _LIST_INDEXES_SQL = """
+        SELECT i.relname AS name,
+               ix.indisunique AS is_unique,
+               con.contype AS contype,
+               ARRAY(
+                   SELECT pg_get_indexdef(ix.indexrelid, k, true)
+                   FROM generate_series(1, ix.indnkeyatts) AS k
+                   ORDER BY k
+               ) AS columns
+        FROM pg_index ix
+        JOIN pg_class i ON i.oid = ix.indexrelid
+        JOIN pg_class t ON t.oid = ix.indrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        LEFT JOIN pg_constraint con
+               ON con.conindid = ix.indexrelid AND con.conrelid = ix.indrelid
+              AND con.contype IN ('p', 'u', 'x')
+        WHERE n.nspname = current_schema() AND t.relname = :table
+        ORDER BY ix.indisprimary DESC, i.relname
+    """
+
+    _INDEX_DETAILS_SQL = """
+        SELECT i.oid AS oid,
+               n.nspname AS schema,
+               am.amname AS method,
+               pg_indexam_has_property(am.oid, 'can_order') AS can_order,
+               ix.indisunique AS is_unique,
+               ix.indisprimary AS is_primary,
+               ix.indisexclusion AS is_exclusion,
+               ix.indimmediate AS is_immediate,
+               ix.indisclustered AS is_clustered,
+               ix.indisvalid AS is_valid,
+               ix.indisready AS is_ready,
+               ix.indnkeyatts AS key_count,
+               ix.indnatts AS column_count,
+               pg_get_indexdef(ix.indexrelid) AS indexdef,
+               pg_get_expr(ix.indpred, ix.indrelid, true) AS predicate,
+               con.conname AS constraint_name,
+               con.contype AS contype,
+               CASE WHEN con.oid IS NOT NULL THEN pg_get_constraintdef(con.oid, true) END AS constraint_def,
+               con.condeferrable AS deferrable,
+               con.condeferred AS deferred,
+               pg_relation_size(i.oid) AS size_bytes,
+               pg_size_pretty(pg_relation_size(i.oid)) AS size_pretty,
+               COALESCE(ts.spcname, '(database default)') AS tablespace,
+               pg_get_userbyid(i.relowner) AS owner,
+               i.reloptions AS options,
+               obj_description(i.oid, 'pg_class') AS comment,
+               format('%I.%I', n.nspname, t.relname) AS qualified_table,
+               format('%I.%I', n.nspname, i.relname) AS qualified_index,
+               CASE WHEN con.conname IS NOT NULL THEN format('%I', con.conname) END AS quoted_constraint,
+               CASE WHEN obj_description(i.oid, 'pg_class') IS NOT NULL
+                    THEN format('COMMENT ON INDEX %I.%I IS %L;', n.nspname, i.relname,
+                                obj_description(i.oid, 'pg_class'))
+               END AS comment_sql
+        FROM pg_index ix
+        JOIN pg_class i ON i.oid = ix.indexrelid
+        JOIN pg_class t ON t.oid = ix.indrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        JOIN pg_am am ON am.oid = i.relam
+        LEFT JOIN pg_tablespace ts ON ts.oid = i.reltablespace
+        LEFT JOIN pg_constraint con
+               ON con.conindid = ix.indexrelid AND con.conrelid = ix.indrelid
+              AND con.contype IN ('p', 'u', 'x')
+        WHERE n.nspname = current_schema() AND t.relname = :table AND i.relname = :index
+    """
+
+    # int2vector/oidvector subscripts are 0-based; non-key (INCLUDE)
+    # positions have no option/opclass/collation entries -> NULL.
+    _INDEX_COLUMNS_SQL = """
+        SELECT k AS position,
+               pg_get_indexdef(ix.indexrelid, k, true) AS expression,
+               k > ix.indnkeyatts AS included,
+               ix.indoption[k - 1] AS option_bits,
+               coll.collname AS collation,
+               opc.opcname AS opclass,
+               opc.opcdefault AS opclass_default
+        FROM pg_index ix
+        CROSS JOIN generate_series(1, ix.indnatts) AS k
+        LEFT JOIN pg_collation coll
+               ON coll.oid = ix.indcollation[k - 1] AND coll.collname <> 'default'
+        LEFT JOIN pg_opclass opc ON opc.oid = ix.indclass[k - 1]
+        WHERE ix.indexrelid = :oid
+        ORDER BY k
+    """
+
+    def list_indexes(self, table: str) -> List[IndexInfo]:
+        engine = self._make_engine()
+        try:
+            with engine.connect() as conn:
+                rows = conn.execute(sqlalchemy.text(self._LIST_INDEXES_SQL), {"table": table}).mappings().all()
+        finally:
+            engine.dispose()
+        return [
+            IndexInfo(
+                name=row["name"],
+                columns=list(row["columns"] or []),
+                kind=self._CONSTRAINT_KINDS.get(row["contype"])
+                or ("unique index" if row["is_unique"] else "index"),
+            )
+            for row in rows
+        ]
+
+    def get_index_details(self, table: str, index: str) -> IndexDetails:
+        engine = self._make_engine()
+        try:
+            with engine.connect() as conn:
+                info = conn.execute(
+                    sqlalchemy.text(self._INDEX_DETAILS_SQL), {"table": table, "index": index}
+                ).mappings().first()
+                if info is None:
+                    raise LookupError(f"Index {index!r} not found on table {table!r}.")
+                column_rows = conn.execute(
+                    sqlalchemy.text(self._INDEX_COLUMNS_SQL), {"oid": info["oid"]}
+                ).mappings().all()
+        finally:
+            engine.dispose()
+
+        columns = []
+        for row in column_rows:
+            sort = nulls = ""
+            if info["can_order"] and not row["included"] and row["option_bits"] is not None:
+                desc = bool(row["option_bits"] & 1)
+                nulls_first = bool(row["option_bits"] & 2)
+                sort = "DESC" if desc else "ASC"
+                nulls = "NULLS FIRST" if nulls_first else "NULLS LAST"
+            columns.append(
+                IndexColumnDetail(
+                    position=row["position"],
+                    expression=row["expression"],
+                    sort=sort,
+                    nulls=nulls,
+                    collation=row["collation"] or "",
+                    opclass="" if row["opclass_default"] in (None, True) else row["opclass"],
+                    included=bool(row["included"]),
+                )
+            )
+
+        yes_no = lambda value: "Yes" if value else "No"  # noqa: E731
+        contype = info["contype"]
+        kind = self._CONSTRAINT_KINDS.get(contype) or ("unique index" if info["is_unique"] else "index")
+        properties = [
+            ("Name", index),
+            ("Schema", info["schema"]),
+            ("Table", table),
+            ("Kind", kind),
+            ("Access method", info["method"]),
+            ("Unique", yes_no(info["is_unique"])),
+            ("Primary key", yes_no(info["is_primary"])),
+            ("Exclusion", yes_no(info["is_exclusion"])),
+        ]
+        if info["constraint_name"]:
+            properties.append(("Constraint", f"{info['constraint_name']} ({info['constraint_def']})"))
+            properties.append(
+                ("Deferrable", "No" if not info["deferrable"] else ("Initially deferred" if info["deferred"] else "Initially immediate"))
+            )
+        properties += [
+            ("Partial", yes_no(info["predicate"])),
+        ]
+        if info["predicate"]:
+            properties.append(("Predicate (WHERE)", info["predicate"]))
+        properties += [
+            ("Key columns", str(info["key_count"])),
+            ("Included columns", str(info["column_count"] - info["key_count"])),
+            ("Size", f"{info['size_pretty']} ({info['size_bytes']:,} bytes)"),
+            ("Tablespace", info["tablespace"]),
+            ("Owner", info["owner"]),
+            ("Clustered", yes_no(info["is_clustered"])),
+            ("Valid", yes_no(info["is_valid"])),
+            ("Ready", yes_no(info["is_ready"])),
+            ("Immediate uniqueness check", yes_no(info["is_immediate"])),
+        ]
+        if info["options"]:
+            properties.append(("Storage options", ", ".join(info["options"])))
+        properties.append(("Comment", info["comment"] or ""))
+
+        statements = []
+        if info["constraint_name"]:
+            statements.append(
+                f"-- This index backs the {self._CONSTRAINT_LABELS[contype]} constraint "
+                f"{info['quoted_constraint']}; it is normally created via:\n"
+                f"-- ALTER TABLE {info['qualified_table']} ADD CONSTRAINT {info['quoted_constraint']} "
+                f"{info['constraint_def']};"
+            )
+        statements.append(f"{info['indexdef']};")
+        if info["comment_sql"]:
+            statements.append(info["comment_sql"])
+        return IndexDetails(
+            name=index,
+            table=table,
+            properties=properties,
+            columns=columns,
+            create_sql="\n".join(statements),
+        )
 
 
 def _postgres_connection_target(datasource: Datasource) -> Union[str, sqlalchemy.engine.URL]:

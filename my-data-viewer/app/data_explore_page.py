@@ -1,12 +1,13 @@
 from typing import Callable, Dict, List, Optional, Tuple
 
 import wx
-import wx.stc as stc
 
 from .drivers import CancelToken
+from .index_details_dialog import IndexDetailsDialog
 from .models import ColumnInfo, Datasource, IndexInfo, QueryResult, Script
 from .query_result_view import QueryResultPanel, StaticQuerySource, TableQuerySource
 from .repositories import DatasourceRepository, ScriptRepository
+from .sql_editor import SqlEditor
 from .task_manager import TaskManager
 
 
@@ -169,26 +170,70 @@ class FieldsTab(wx.Panel):
 
 
 class IndexesTab(wx.Panel):
-    """Table indexes: name and the columns each one covers."""
+    """Table indexes: name, kind and the columns each one covers.
+    Double-click / Enter / right-click > "View Index Details…" opens
+    `IndexDetailsDialog` with everything the driver knows about the index,
+    including its CREATE statement."""
 
-    def __init__(self, parent: wx.Window) -> None:
+    def __init__(self, parent: wx.Window, repository: DatasourceRepository, task_manager: TaskManager) -> None:
         super().__init__(parent)
+        self._repository = repository
+        self._task_manager = task_manager
+        self._datasource: Optional[Datasource] = None
+        self._table: Optional[str] = None
+
         sizer = wx.BoxSizer(wx.VERTICAL)
         self._list = wx.ListCtrl(self, style=wx.LC_REPORT | wx.BORDER_SUNKEN)
         self._list.InsertColumn(0, "Index", width=220)
-        self._list.InsertColumn(1, "Columns", width=320)
-        _bind_copy_name_menu(self._list, "Copy Index Name")
+        self._list.InsertColumn(1, "Kind", width=140)
+        self._list.InsertColumn(2, "Columns", width=320)
+        self._list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda evt: self._open_details(evt.GetIndex()))
+        self._list.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self._on_right_click)
         sizer.Add(self._list, 1, wx.EXPAND | wx.ALL, 12)
         self.SetSizer(sizer)
 
-    def load(self, indexes: List[IndexInfo]) -> None:
+    def load(self, datasource: Datasource, table: str, indexes: List[IndexInfo]) -> None:
+        self._datasource = datasource
+        self._table = table
         self._list.DeleteAllItems()
         for row, index in enumerate(indexes):
             self._list.InsertItem(row, index.name)
-            self._list.SetItem(row, 1, ", ".join(index.columns))
+            self._list.SetItem(row, 1, index.kind)
+            self._list.SetItem(row, 2, ", ".join(index.columns))
 
     def clear(self) -> None:
+        self._datasource = None
+        self._table = None
         self._list.DeleteAllItems()
+
+    def _on_right_click(self, event: wx.ListEvent) -> None:
+        row = event.GetIndex()
+        if row == wx.NOT_FOUND:
+            return
+        menu = wx.Menu()
+        details_item = menu.Append(wx.ID_ANY, "View Index Details…")
+        copy_item = menu.Append(wx.ID_ANY, "Copy Index Name")
+        menu.Bind(wx.EVT_MENU, lambda evt: self._open_details(row), details_item)
+        menu.Bind(wx.EVT_MENU, lambda evt: _copy_to_clipboard(self._list.GetItemText(row, 0)), copy_item)
+        self._list.PopupMenu(menu)
+        menu.Destroy()
+
+    def _open_details(self, row: int) -> None:
+        if row == wx.NOT_FOUND or self._datasource is None or self._table is None:
+            return
+        if self._task_manager.is_busy():
+            wx.MessageBox(
+                "Another task is still running. Wait for it to finish (or cancel it) and try again.",
+                "Index Details",
+                wx.OK | wx.ICON_INFORMATION,
+                self,
+            )
+            return
+        dialog = IndexDetailsDialog(
+            self, self._repository, self._task_manager, self._datasource, self._table, self._list.GetItemText(row, 0)
+        )
+        dialog.ShowModal()
+        dialog.Destroy()
 
 
 class DataTab(wx.Panel):
@@ -299,7 +344,7 @@ class TableDetailPanel(wx.Panel):
         notebook = wx.Notebook(self)
         self._fields_tab = FieldsTab(notebook)
         self._data_tab = DataTab(notebook, repository, task_manager, cache)
-        self._indexes_tab = IndexesTab(notebook)
+        self._indexes_tab = IndexesTab(notebook, repository, task_manager)
         notebook.AddPage(self._fields_tab, "Fields")
         notebook.AddPage(self._data_tab, "Data")
         notebook.AddPage(self._indexes_tab, "Indexes")
@@ -315,7 +360,7 @@ class TableDetailPanel(wx.Panel):
         cached_indexes = self._cache.get_indexes(datasource, table)
         if cached_columns is not None and cached_indexes is not None:
             self._fields_tab.load(cached_columns)
-            self._indexes_tab.load(cached_indexes)
+            self._indexes_tab.load(datasource, table, cached_indexes)
             self._data_tab.load(datasource, table)
             return
 
@@ -324,7 +369,7 @@ class TableDetailPanel(wx.Panel):
             self._cache.set_columns(datasource, table, columns)
             self._cache.set_indexes(datasource, table, indexes)
             self._fields_tab.load(columns)
-            self._indexes_tab.load(indexes)
+            self._indexes_tab.load(datasource, table, indexes)
             # Deferred via CallAfter - see DataTab.load's comment: TaskManager
             # hasn't reset itself back to IDLE yet at this point in the
             # callback, so calling it synchronously would be ignored.
@@ -347,57 +392,6 @@ class TableDetailPanel(wx.Panel):
         self._fields_tab.clear()
         self._indexes_tab.clear()
         self._data_tab.clear()
-
-
-class SqlEditor(stc.StyledTextCtrl):
-    """A textarea with SQL syntax highlighting, via Scintilla's built-in SQL
-    lexer (no external dependency - wx.stc ships with wxPython)."""
-
-    _KEYWORDS = (
-        "select insert update delete from where join inner outer left right full "
-        "on group by having order limit offset as into values set create table "
-        "drop alter add column primary key foreign references not null default "
-        "and or in is like between exists union all distinct case when then else "
-        "end asc desc with view index using cast"
-    )
-
-    def __init__(self, parent: wx.Window) -> None:
-        super().__init__(parent)
-        self.SetLexer(stc.STC_LEX_SQL)
-        self.SetKeyWords(0, self._KEYWORDS)
-
-        font = wx.Font(10, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL)
-        self.StyleSetFont(stc.STC_STYLE_DEFAULT, font)
-        self.StyleClearAll()
-        self.StyleSetForeground(stc.STC_SQL_COMMENT, wx.Colour(110, 110, 110))
-        self.StyleSetForeground(stc.STC_SQL_COMMENTLINE, wx.Colour(110, 110, 110))
-        self.StyleSetForeground(stc.STC_SQL_COMMENTDOC, wx.Colour(110, 110, 110))
-        self.StyleSetForeground(stc.STC_SQL_NUMBER, wx.Colour(0, 128, 128))
-        self.StyleSetForeground(stc.STC_SQL_STRING, wx.Colour(163, 21, 21))
-        self.StyleSetForeground(stc.STC_SQL_CHARACTER, wx.Colour(163, 21, 21))
-        self.StyleSetForeground(stc.STC_SQL_WORD, wx.Colour(0, 0, 200))
-        self.StyleSetBold(stc.STC_SQL_WORD, True)
-        self.StyleSetForeground(stc.STC_SQL_OPERATOR, wx.Colour(80, 0, 80))
-
-        self.SetMarginType(1, stc.STC_MARGIN_NUMBER)
-        self.SetMarginWidth(1, 32)
-        self.SetTabWidth(4)
-        self.SetUseTabs(False)
-
-    def clear_and_disable(self) -> None:
-        self.SetReadOnly(False)
-        self.SetText("")
-        self.EmptyUndoBuffer()
-        self.SetSavePoint()
-        self.Enable(False)
-
-    def load_content(self, content: str, mark_dirty: bool = False) -> None:
-        self.Enable(True)
-        self.SetReadOnly(False)
-        self.SetText(content)
-        self.EmptyUndoBuffer()
-        if not mark_dirty:
-            self.SetSavePoint()
 
 
 class ScriptsTab(wx.Panel):

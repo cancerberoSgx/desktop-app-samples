@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 DATASOURCE_TYPES = ("postgres", "mysql", "csv", "json", "sqlite")
 
@@ -66,6 +66,39 @@ class ColumnInfo:
 class IndexInfo:
     name: str
     columns: List[str]
+    # Short human label for what created the index - "primary key",
+    # "unique constraint", "exclusion constraint", "unique index" or
+    # "index" - so constraint-backed indexes are distinguishable in the list.
+    kind: str = "index"
+
+
+@dataclass
+class IndexColumnDetail:
+    """One entry of an index's column list: a plain column or an
+    expression, plus its per-column options (empty string = not
+    applicable / the default). `included` marks a Postgres INCLUDE
+    (non-key) column."""
+
+    position: int
+    expression: str
+    sort: str = ""
+    nulls: str = ""
+    collation: str = ""
+    opclass: str = ""
+    included: bool = False
+
+
+@dataclass
+class IndexDetails:
+    """Everything a driver can tell about one index, for the Index Details
+    dialog. `properties` is an ordered (label, value) list rather than
+    fixed fields, since postgres and sqlite expose very different sets."""
+
+    name: str
+    table: str
+    properties: List[Tuple[str, str]]
+    columns: List[IndexColumnDetail]
+    create_sql: str
 
 
 @dataclass
