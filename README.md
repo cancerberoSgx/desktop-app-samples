@@ -2,6 +2,12 @@
 
 ## Versioning
 
+TL;DR:
+
+```
+python  scripts/bump-app-version-complete.py my-data-viewer --patch
+```
+
 Each app in this monorepo is versioned independently, with its own semver
 counter and its own git tag namespace: `<app>-v<major>.<minor>.<patch>`
 (e.g. `my-redis-viewer-v1.0.1`). All eight apps use this scheme; six of them
