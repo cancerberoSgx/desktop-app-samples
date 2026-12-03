@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- My Redis Viewer app icon (source). Regenerate the PNG/ICO/ICNS files next to it
+       after editing: python3 scripts/generate_icons.py -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#2d333b"/>
+  <!-- key-value store: stacked slabs with a key badge -->
+  <g stroke="#2d333b" stroke-width="6" stroke-linejoin="round">
+    <path d="M40 168 L128 194 L216 168 L216 188 L128 214 L40 188 Z" fill="#991b1b"/>
+    <path d="M128 142 L216 168 L128 194 L40 168 Z" fill="#ef4444"/>
+    <path d="M40 124 L128 150 L216 124 L216 144 L128 170 L40 144 Z" fill="#b91c1c"/>
+    <path d="M128 98 L216 124 L128 150 L40 124 Z" fill="#f87171"/>
+    <path d="M40 80 L128 106 L216 80 L216 100 L128 126 L40 100 Z" fill="#dc2626"/>
+    <path d="M128 54 L216 80 L128 106 L40 80 Z" fill="#fca5a5"/>
+  </g>
+  <circle cx="190" cy="192" r="46" fill="#2d333b"/>
+  <circle cx="190" cy="192" r="38" fill="#f5a524"/>
+  <g fill="none" stroke="#2d333b" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="171" cy="192" r="11" stroke-width="8"/>
+    <polyline points="182,192 214,192 214,204" stroke-width="9"/>
+    <line x1="202" y1="192" x2="202" y2="202" stroke-width="9"/>
+  </g>
+</svg>

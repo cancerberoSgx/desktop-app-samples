@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- My Documents Viewer app icon (source). Regenerate the PNG/ICO/ICNS files next to it
+       after editing: python3 scripts/generate_icons.py -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#2d333b"/>
+  <!-- document page with a search lens -->
+  <path d="M52 40 h96 l44 44 v128 a10 10 0 0 1 -10 10 h-130 a10 10 0 0 1 -10 -10 v-162 a10 10 0 0 1 10 -10 Z" fill="#f4f6f8"/>
+  <path d="M148 40 v34 a10 10 0 0 0 10 10 h34 Z" fill="#c7cdd4"/>
+  <g stroke="#9aa4ae" stroke-width="10" stroke-linecap="round">
+    <line x1="68" y1="104" x2="160" y2="104"/><line x1="68" y1="130" x2="140" y2="130"/><line x1="68" y1="156" x2="120" y2="156"/>
+  </g>
+  <circle cx="160" cy="166" r="40" fill="#2d333b"/>
+  <circle cx="160" cy="166" r="29" fill="#22c55e" stroke="#f4f6f8" stroke-width="10"/>
+  <line x1="182" y1="188" x2="218" y2="224" stroke="#2d333b" stroke-width="30" stroke-linecap="round"/>
+  <line x1="184" y1="190" x2="214" y2="220" stroke="#f4f6f8" stroke-width="16" stroke-linecap="round"/>
+</svg>

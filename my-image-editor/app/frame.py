@@ -6,6 +6,7 @@ from typing import List, Optional
 
 import wx
 
+from app.app_icon import app_icon_bundle
 from app import theme
 from app.about_dialog import AboutDialog
 from app.canvas import Canvas
@@ -57,6 +58,7 @@ def read_setting_before_app(key: str) -> Optional[str]:
 class MainFrame(wx.Frame):
     def __init__(self, initial_path: Optional[str] = None) -> None:
         super().__init__(None, title=APP_NAME, size=DEFAULT_SIZE)
+        self.SetIcons(app_icon_bundle())
 
         conn = get_connection()
         run_migrations(conn, migrations_dir())

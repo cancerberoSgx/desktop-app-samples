@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- My AI Code Viewer app icon (source). Regenerate the PNG/ICO/ICNS files next to it
+       after editing: python3 scripts/generate_icons.py -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#2d333b"/>
+  <!-- chat bubble with code brackets, plus a sparkle -->
+  <path d="M40 60 a24 24 0 0 1 24 -24 h120 a24 24 0 0 1 24 24 v88 a24 24 0 0 1 -24 24 h-84 l-36 34 v-34 a24 24 0 0 1 -24 -24 Z" fill="#8b5cf6"/>
+  <g fill="none" stroke="#f4f6f8" stroke-width="15" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="98,74 70,104 98,134"/>
+    <polyline points="150,74 178,104 150,134"/>
+    <line x1="134" y1="66" x2="114" y2="142"/>
+  </g>
+  <path d="M206 150 l9 25 l25 9 l-25 9 l-9 25 l-9 -25 l-25 -9 l25 -9 Z" fill="#f5a524" stroke="#2d333b" stroke-width="6" stroke-linejoin="round"/>
+</svg>

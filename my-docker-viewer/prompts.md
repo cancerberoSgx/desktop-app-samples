@@ -286,4 +286,3 @@ like in images and volumes listing, "containers" listing must support multiple s
 is there a way in docker to see the images dependency tree ? objective, show the images dependencies in a tree like UI. Don't implement first, let
   me know if something like this is possible
 
-implement it in a separate Images Tree main tab. Also 

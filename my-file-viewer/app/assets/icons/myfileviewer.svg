@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- My File Viewer app icon (source). Regenerate the PNG/ICO/ICNS files next to it
+       after editing: python3 scripts/generate_icons.py -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#2d333b"/>
+  <!-- open folder with a file -->
+  <path d="M36 70 a12 12 0 0 1 12 -12 h52 l18 20 h90 a12 12 0 0 1 12 12 v108 a12 12 0 0 1 -12 12 h-160 a12 12 0 0 1 -12 -12 Z" fill="#d48806"/>
+  <rect x="78" y="56" width="104" height="112" rx="8" fill="#f4f6f8"/>
+  <g stroke="#9aa4ae" stroke-width="9" stroke-linecap="round">
+    <line x1="96" y1="80" x2="164" y2="80"/><line x1="96" y1="102" x2="150" y2="102"/>
+  </g>
+  <path d="M36 112 a12 12 0 0 1 12 -12 h160 a12 12 0 0 1 12 12 v86 a12 12 0 0 1 -12 12 h-160 a12 12 0 0 1 -12 -12 Z" fill="#f5a524"/>
+</svg>

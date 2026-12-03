@@ -50,5 +50,14 @@ package() {
 
   install -Dm755 "$_src/aur/$_bin.sh" "$pkgdir/usr/bin/$_bin"
   install -Dm644 "$_src/aur/$_bin.desktop" "$pkgdir/usr/share/applications/$_bin.desktop"
+  # App icon, in every rendered size, under the name the .desktop file's
+  # Icon= refers to. (app/assets/icons also ships inside app/ above - that
+  # copy is what the running window uses via app/app_icon.py.)
+  local _size
+  for _size in 16 24 32 48 64 128 256 512; do
+    install -Dm644 "$_src/app/assets/icons/$_bin-$_size.png" \
+      "$pkgdir/usr/share/icons/hicolor/${_size}x${_size}/apps/$_bin.png"
+  done
+  install -Dm644 "$_src/app/assets/icons/$_bin.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$_bin.svg"
   install -Dm644 "$_src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

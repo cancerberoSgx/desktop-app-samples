@@ -5,7 +5,11 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('VERSION', '.')],
+    datas=[
+        ('VERSION', '.'),
+        ('app/db/migrations', 'app/db/migrations'),
+        ('app/assets/icons', 'app/assets/icons'),
+    ],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -32,6 +36,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon='app/assets/icons/mydataviewer.ico',
 )
 coll = COLLECT(
     exe,
@@ -41,4 +46,11 @@ coll = COLLECT(
     upx=True,
     upx_exclude=[],
     name='mydataviewer',
+)
+
+app = BUNDLE(
+    coll,
+    name='mydataviewer.app',
+    icon='app/assets/icons/mydataviewer.icns',
+    bundle_identifier=None,
 )

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- My Disk Viewer app icon (source). Regenerate the PNG/ICO/ICNS files next to it
+       after editing: python3 scripts/generate_icons.py -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#2d333b"/>
+  <!-- disk-usage donut chart -->
+  <g transform="translate(128 128)">
+    <circle r="88" fill="#14b8a6"/>
+    <path d="M0 0 L0 -88 A88 88 0 0 1 83.7 27.2 Z" fill="#f5a524"/>
+    <path d="M0 0 L83.7 27.2 A88 88 0 0 1 -14 86.9 Z" fill="#4c8dff"/>
+    <g stroke="#2d333b" stroke-width="8">
+      <line x1="0" y1="0" x2="0" y2="-92"/>
+      <line x1="0" y1="0" x2="87.5" y2="28.4"/>
+      <line x1="0" y1="0" x2="-14.6" y2="90.8"/>
+    </g>
+    <circle r="38" fill="#2d333b"/>
+  </g>
+</svg>

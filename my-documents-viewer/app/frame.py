@@ -1,5 +1,6 @@
 import wx
 
+from .app_icon import app_icon_bundle
 from .about_dialog import AboutDialog
 from .chat_page import ChatPage
 from .chat_service import ChatService
@@ -20,6 +21,7 @@ DEFAULT_PROFILE_NAME = "default"
 class MainFrame(wx.Frame):
     def __init__(self) -> None:
         super().__init__(None, title="My Documents Viewer", size=(1180, 700))
+        self.SetIcons(app_icon_bundle())
 
         conn = get_connection()
         run_migrations(conn, migrations_dir())

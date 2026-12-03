@@ -5,7 +5,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('app/db/migrations', 'app/db/migrations'), ('app/fonts', 'app/fonts'), ('VERSION', '.')],
+    datas=[('app/db/migrations', 'app/db/migrations'), ('app/assets/icons', 'app/assets/icons'), ('app/fonts', 'app/fonts'), ('VERSION', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -32,6 +32,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon='app/assets/icons/myimageeditor.ico',
 )
 coll = COLLECT(
     exe,
@@ -46,6 +47,6 @@ coll = COLLECT(
 app = BUNDLE(
     coll,
     name='myimageeditor.app',
-    icon=None,
+    icon='app/assets/icons/myimageeditor.icns',
     bundle_identifier=None,
 )

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- My Image Editor app icon (source). Regenerate the PNG/ICO/ICNS files next to it
+       after editing: python3 scripts/generate_icons.py -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#2d333b"/>
+  <!-- picture frame with a brush -->
+  <rect x="30" y="46" width="164" height="136" rx="14" fill="#f4f6f8"/>
+  <rect x="42" y="58" width="140" height="112" rx="6" fill="#7dd3fc"/>
+  <circle cx="146" cy="88" r="15" fill="#f5a524"/>
+  <path d="M42 170 L90 108 L122 146 L142 124 L182 170 Z" fill="#16a34a"/>
+  <g transform="translate(192 160) rotate(40)" stroke="#2d333b" stroke-width="6" stroke-linejoin="round">
+    <rect x="-11" y="-62" width="22" height="64" rx="7" fill="#ec4899"/>
+    <rect x="-13" y="0" width="26" height="16" fill="#c7cdd4"/>
+    <path d="M-11 16 h22 v10 q-11 30 -22 0 Z" fill="#f4f6f8"/>
+  </g>
+</svg>

@@ -345,9 +345,26 @@ the same in the fields list and in the indexes list, right click -> copy copies 
 when double clicking an index the index details screen is shown which display all the available information of the index, including a textarea with the create-statement in SQL format and user is able to copy it. Is this possible, any questions before start ? 
 
 
+# favicon
+I've noticed at least in linux, that when this app opens, the desktop icon is generic (the window icon displayed in the OS menu bar or when pressing alt-tab). Is it possible to change it ? 
+
+
+
+# other db concepts to display
+
+In the case of more advanced db servers like postgres or mysql, are there any other db concepts that we don't currently display like trigers, users, roles, settings, etc. Before implementing, try to list all the possible concepts remember that we plan to implement other relational  DBs 
+
+
+
+
+
+
+---
 
 
 # FUTURE
+
+
 
 
 # async ui 2

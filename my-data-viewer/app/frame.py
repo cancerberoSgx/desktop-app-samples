@@ -6,6 +6,7 @@ import wx
 import wx.stc as stc
 
 from app import cell_format
+from app.app_icon import app_icon_bundle
 from app.data_explore_page import DataExplorePage
 from app.datasources_page import DatasourcesPage
 from app.db.connection import get_connection
@@ -144,6 +145,7 @@ class UnsavedScriptsDialog(wx.Dialog):
 class MainFrame(wx.Frame):
     def __init__(self) -> None:
         super().__init__(None, title="My Data Viewer", size=(1024, 640))
+        self.SetIcons(app_icon_bundle())
 
         conn = get_connection()
         run_migrations(conn, migrations_dir())

@@ -3,6 +3,7 @@ from typing import Optional
 
 import wx
 
+from app.app_icon import app_icon_bundle
 from app.db.connection import get_connection
 from app.db.migrator import run_migrations
 from app.db.paths import migrations_dir
@@ -37,6 +38,7 @@ class MainFrame(wx.Frame):
         `sys.argv[1]`, relative or absolute - see _restore_last_folder) -
         None for a normal launch with no argument."""
         super().__init__(None, title="My File Viewer", size=(1100, 680))
+        self.SetIcons(app_icon_bundle())
         self._initial_path = initial_path
 
         conn = get_connection()

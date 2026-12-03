@@ -8,3 +8,5 @@ Categories=Utility;System;FileTools;
 # main.py opens straight into the given folder when passed one argument
 # (see main.py) - lets a file manager's "Open With" pass a directory here.
 MimeType=inode/directory;
+Icon=mydiskviewer
+StartupWMClass=mydiskviewer

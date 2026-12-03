@@ -1,5 +1,6 @@
 import wx
 
+from app.app_icon import app_icon_bundle
 from app.containers_disk_page import ContainersDiskPage
 from app.containers_page import ContainersPage
 from app.db.connection import get_connection
@@ -24,6 +25,7 @@ from app.volumes_page import VolumesPage
 class MainFrame(wx.Frame):
     def __init__(self) -> None:
         super().__init__(None, title="My Docker Viewer", size=(1200, 680))
+        self.SetIcons(app_icon_bundle())
 
         conn = get_connection()
         run_migrations(conn, migrations_dir())

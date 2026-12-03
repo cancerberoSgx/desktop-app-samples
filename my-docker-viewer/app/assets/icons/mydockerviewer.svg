@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- My Docker Viewer app icon (source). Regenerate the PNG/ICO/ICNS files next to it
+       after editing: python3 scripts/generate_icons.py -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#2d333b"/>
+  <!-- stacked shipping containers -->
+  <g stroke="#2d333b" stroke-width="7" stroke-linejoin="round">
+    <rect x="36" y="134" width="88" height="66" rx="8" fill="#0ea5e9"/>
+    <rect x="132" y="134" width="88" height="66" rx="8" fill="#38bdf8"/>
+    <rect x="84" y="62" width="88" height="66" rx="8" fill="#7dd3fc"/>
+  </g>
+  <g stroke="#2d333b" stroke-width="6" stroke-linecap="round" opacity="0.55">
+    <line x1="58" y1="148" x2="58" y2="186"/><line x1="80" y1="148" x2="80" y2="186"/><line x1="102" y1="148" x2="102" y2="186"/>
+    <line x1="154" y1="148" x2="154" y2="186"/><line x1="176" y1="148" x2="176" y2="186"/><line x1="198" y1="148" x2="198" y2="186"/>
+    <line x1="106" y1="76" x2="106" y2="114"/><line x1="128" y1="76" x2="128" y2="114"/><line x1="150" y1="76" x2="150" y2="114"/>
+  </g>
+</svg>

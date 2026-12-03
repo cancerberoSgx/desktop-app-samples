@@ -5,3 +5,5 @@ Comment=Browse CSV/JSON files and databases; run SQL against them
 Exec=mydataviewer
 Terminal=false
 Categories=Utility;Development;Database;
+Icon=mydataviewer
+StartupWMClass=mydataviewer
