@@ -340,6 +340,10 @@ how would you solve this problem and which column types and how would you suppor
 
 # copy table name
 in the tables list, right clicking a table name have an option to copy the table name to clipboard.
+the same in the fields list and in the indexes list, right click -> copy copies the field (column) or index name
+
+
+
 
 
 # FUTURE

@@ -40,12 +40,53 @@ def _make_network_icon(size: Tuple[int, int] = (20, 20)) -> wx.Bitmap:
     return bitmap
 
 
+def _make_tree_icon(size: Tuple[int, int] = (20, 20)) -> wx.Bitmap:
+    """Draws a small hierarchy glyph (one parent node branching down to
+    two children) for the Images Tree screen - no stock wx.ArtProvider
+    art id depicts a tree/hierarchy either, same reasoning as
+    _make_network_icon above."""
+    width, height = size
+    bitmap = wx.Bitmap(width, height, 32)
+    bitmap.UseAlpha()
+    dc = wx.MemoryDC(bitmap)
+    dc.SetBackground(wx.Brush(wx.Colour(0, 0, 0, 0)))
+    dc.Clear()
+    gc = wx.GraphicsContext.Create(dc)
+    gc.SetPen(gc.CreatePen(wx.GraphicsPenInfo(_FG_COLOUR).Width(1.4)))
+    gc.SetBrush(gc.CreateBrush(wx.Brush(_FG_COLOUR)))
+
+    box = width * 0.26
+    top = (width * 0.5, height * 0.2)
+    left = (width * 0.22, height * 0.8)
+    right = (width * 0.78, height * 0.8)
+    mid_y = height * 0.5
+
+    # Elbow connectors: down from the parent, across, then down to each child.
+    path = gc.CreatePath()
+    path.MoveToPoint(top[0], top[1])
+    path.AddLineToPoint(top[0], mid_y)
+    path.MoveToPoint(left[0], mid_y)
+    path.AddLineToPoint(right[0], mid_y)
+    path.MoveToPoint(left[0], mid_y)
+    path.AddLineToPoint(*left)
+    path.MoveToPoint(right[0], mid_y)
+    path.AddLineToPoint(*right)
+    gc.StrokePath(path)
+
+    for x, y in (top, left, right):
+        gc.DrawRectangle(x - box / 2, y - box / 2, box, box)
+
+    dc.SelectObject(wx.NullBitmap)
+    return bitmap
+
+
 # (label, wx.ArtProvider stock art id OR a `size -> wx.Bitmap` callable for
 # an icon with no stock art id - see _make_network_icon - page index)
 SIDEBAR_ITEMS: List[Tuple[str, Union[str, Callable[[Tuple[int, int]], wx.Bitmap]]]] = [
     ("Containers", wx.ART_LIST_VIEW),
     ("Containers Disk", wx.ART_HARDDISK),
     ("Images", wx.ART_CDROM),
+    ("Images Tree", _make_tree_icon),
     ("Volumes", wx.ART_REMOVABLE),
     ("Networks", _make_network_icon),
 ]

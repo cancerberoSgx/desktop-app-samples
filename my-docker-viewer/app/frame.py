@@ -6,6 +6,7 @@ from app.db.connection import get_connection
 from app.db.migrator import run_migrations
 from app.db.paths import migrations_dir
 from app.images_page import ImagesPage
+from app.images_tree_page import ImagesTreePage
 from app.networks_page import NetworksPage
 from app.repositories import (
     ContainerRepository,
@@ -60,6 +61,8 @@ class MainFrame(wx.Frame):
             self.book, self.image_repository, on_containers_changed=self.containers_page.reload
         )
         self.book.AddPage(self.images_page, "Images")
+        self.images_tree_page = ImagesTreePage(self.book, self.image_repository)
+        self.book.AddPage(self.images_tree_page, "Images Tree")
         self.volumes_page = VolumesPage(self.book, self.volume_repository, self.disk_usage_repository)
         self.book.AddPage(self.volumes_page, "Volumes")
         self.networks_page = NetworksPage(self.book, self.network_repository)
@@ -120,7 +123,8 @@ class MainFrame(wx.Frame):
             f"My Docker Viewer {get_version()}\n\n"
             "Admin your local Docker containers: list, filter, inspect "
             "resource usage, stop, and remove - plus a read-only Containers "
-            "Disk screen to see real per-container disk usage, and Images/"
+            "Disk screen to see real per-container disk usage, an Images Tree "
+            "showing which images are built on which, and Images/"
             "Volumes/Networks screens to see what each one's used by and "
             "remove or prune them - all via the docker CLI.\n\n"
             "Author: Sebastián Gurin (cancerberoSgx)\n"

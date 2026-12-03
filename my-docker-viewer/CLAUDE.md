@@ -14,13 +14,14 @@ Three more screens - Images, Volumes, Networks - each list one other docker
 resource type with its size/usage and how many containers (running or stopped)
 reference it, and can remove one or prune every unused one at once; removing an
 image that's still in use additionally offers to cascade to its containers/
-volumes/networks too, to reclaim the most space in one step.
+volumes/networks too, to reclaim the most space in one step. A read-only
+Images Tree screen shows which local images are built on top of which.
 
 This project was templated from the sibling `my-redis-viewer` app for its overall
 architecture (composition root in `frame.py`, sidebar + `wx.Simplebook`, `AsyncTaskRunner`
 facade, SQLite + migrations) - but **no feature was copied**: there are no profiles, no
-datasources, no data-explorer concept. All five screens (Containers, Containers Disk,
-Images, Volumes, Networks) are new concepts built from scratch on top of the
+datasources, no data-explorer concept. All six screens (Containers, Containers Disk,
+Images, Images Tree, Volumes, Networks) are new concepts built from scratch on top of the
 docker CLI.
 
 **There is no docker SDK/Engine API dependency.** Every docker operation - listing,
@@ -347,6 +348,36 @@ Backs `app/images_page.py`. Same shell-out-and-parse-`{{json .}}` pattern and
   `images_page.py` needed the same logic for its Size column - both pages import
   it from there now rather than each keeping their own copy.
 
+### Images Tree (`ImageRepository.lineage()`, `app/images_tree_page.py`)
+
+Docker has **no command that reports an image's parent**: `.Parent` no
+longer exists in `docker image inspect` output (gone as of Docker 29 -
+measured, the template errors with `map has no entry for key "Parent"`),
+and it was empty for pulled/BuildKit images before that. `docker image
+history` only shows one image's own layers, and `docker images --tree` shows
+platform variants, not parents. So the tree is **inferred**:
+
+- `lineage()` = `list()` (for ids + container counts) + one bulk `docker
+  image inspect --format '{{json .}}' <every id>` for each image's
+  `RootFS.Layers`. Then `link_image_parents()` (pure function, no docker
+  call) links B under A when A's layer list is the *longest strict prefix*
+  of B's - the closest local ancestor, via a dict keyed by layer tuples.
+- **Images with identical layer lists are never linked to each other** -
+  noted in `ImageNode.same_layers_as` and the Notes column instead. Layers
+  alone can't distinguish a metadata-only child (`FROM x` + `CMD`) from two
+  compose services built from the same Dockerfile; an earlier created-
+  time heuristic mislabeled exactly that second case on a real machine.
+- Known limits (also stated in the page's hint line): a parent only appears
+  if that exact version is still present locally; multi-stage builds only
+  link to the final stage's base.
+- "Adds" = image size minus parent size (both from inspect's `Size`).
+- The page reloads on every visit (`on_shown`) - two cheap docker calls,
+  and the Images screen may have changed things since. Nothing loads at
+  construction. Read-only on purpose: Info opens the shared
+  `ImageDetailsDialog`; removing/pruning stays on the Images screen.
+- Uses `wx.dataview.TreeListCtrl` with a `TreeListItemComparator` that
+  sorts siblings by the node's real values (bytes/counts), not display text.
+
 ### `VolumeRepository` / `NetworkRepository` (`app/repositories.py`) - Volumes and Networks screens
 
 Back `app/volumes_page.py` / `app/networks_page.py`, structured as close to
@@ -506,7 +537,7 @@ release tags, GitHub Actions artifact filenames, and the AUR package's
 Left `Sidebar` (icon buttons, `app/sidebar.py`) drives a `wx.Simplebook` in
 `MainFrame` - `SIDEBAR_ITEMS` order must match the order pages are added to the
 book (`Sidebar._on_button_clicked` selects by index): Containers (0),
-Containers Disk (1), Images (2), Volumes (3), Networks (4). There is no About
+Containers Disk (1), Images (2), Images Tree (3), Volumes (4), Networks (5). There is no About
 entry in the sidebar (or an Exit button pinned under it, as there once was) -
 "About" only exists as the Help menu's About dialog (`MainFrame._on_about`),
 which is also the one place author/license/home links are shown, and now also

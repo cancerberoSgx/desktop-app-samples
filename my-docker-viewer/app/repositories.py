@@ -13,6 +13,7 @@ from .models import (
     DependentResource,
     Image,
     ImageDependents,
+    ImageNode,
     Mount,
     Network,
     Volume,
@@ -258,6 +259,49 @@ class ImageRepository:
                 return image
         return None
 
+    def lineage(self) -> List[ImageNode]:
+        """Every local image (same no-`-a` set as `list()`, dangling ones
+        included) as `ImageNode`s with `parent_id`/`children` linked - the
+        Images Tree screen's data. Returns the *roots* (images with no
+        local parent), each carrying its descendants via `children`.
+
+        Docker has no command that reports this - see `ImageNode` for why
+        parents are inferred from shared layer prefixes instead. Costs one
+        `docker image ls` (ids + container counts) plus one bulk `docker
+        image inspect` for every image's layers at once, regardless of
+        image count."""
+        images = self.list()
+        containers_by_id: Dict[str, int] = {}
+        for image in images:
+            # One row per tag, but every tag of an image reports the same
+            # count - don't sum them.
+            containers_by_id[image.id] = image.containers
+        ids = sorted(containers_by_id)
+        if not ids:
+            return []
+
+        output = self._run(["image", "inspect", "--format", "{{json .}}", *ids])
+        nodes: List[ImageNode] = []
+        for line in output.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            data = json.loads(line)
+            full_id = data.get("Id", "")
+            short_id = full_id.split(":", 1)[-1][:12]
+            nodes.append(
+                ImageNode(
+                    id=short_id,
+                    full_id=full_id,
+                    repo_tags=[t for t in (data.get("RepoTags") or []) if t != "<none>:<none>"],
+                    created=data.get("Created", ""),
+                    size_bytes=int(data.get("Size") or 0),
+                    layers=list((data.get("RootFS") or {}).get("Layers") or []),
+                    containers=containers_by_id.get(short_id, 0),
+                )
+            )
+        return link_image_parents(nodes)
+
     def remove(self, reference: str, force: bool = False) -> None:
         args = ["image", "rm"]
         if force:
@@ -438,6 +482,62 @@ class ImageRepository:
 # excluded from cascade-removal candidates regardless of "shared" status,
 # same reasoning as excluding them from the standalone Networks screen's
 # Remove action would be.
+def link_image_parents(nodes: List[ImageNode]) -> List[ImageNode]:
+    """Sets every node's `parent_id`/`children` from layer prefixes and
+    returns the roots - pure function, no docker call, so the inference
+    can be exercised on its own.
+
+    A node's parent is the image whose full layer list is the *longest*
+    strict prefix of its own - its closest local ancestor, not merely some
+    ancestor (`alpine` -> `myapp-base` -> `myapp` links `myapp` to
+    `myapp-base`, not `alpine`). Strict prefix only, so every edge goes
+    from fewer layers to more and cycles are impossible. Among several
+    images with that same layer list the most recently created one wins.
+
+    Images with *identical* layer lists are never linked to each other -
+    they're recorded in each other's `same_layers_as` instead. Identical
+    layers means either a metadata-only child (`FROM x` + just `CMD`/
+    `ENV`/`LABEL`, which add no layer) or - at least as often - two
+    images built from the same Dockerfile (compose services sharing one
+    build, differing only in config); the layers alone can't tell those
+    apart, so this reports the fact instead of guessing a direction.
+
+    Inherent limits of inferring this, worth knowing when reading the
+    tree: a parent only shows up if that exact version is still present
+    locally (pull a newer `python:3.12-slim` and images built on the old
+    one become roots, or children of the old one's now-dangling ID);
+    multi-stage builds only link to the final stage's base; and an image
+    with no layers (`scratch`-only) is never anyone's parent."""
+    by_layers: Dict[Tuple[str, ...], List[ImageNode]] = {}
+    for node in nodes:
+        node.parent_id = None
+        node.children = []
+        node.same_layers_as = []
+        if node.layers:
+            by_layers.setdefault(tuple(node.layers), []).append(node)
+
+    for group in by_layers.values():
+        for node in group:
+            node.same_layers_as = sorted(other.label for other in group if other is not node)
+
+    by_id = {node.id: node for node in nodes}
+    for node in nodes:
+        for length in range(len(node.layers) - 1, 0, -1):
+            candidates = by_layers.get(tuple(node.layers[:length]))
+            if candidates:
+                parent = max(candidates, key=lambda c: (c.created, c.id))
+                node.parent_id = parent.id
+                break
+
+    roots = []
+    for node in nodes:
+        if node.parent_id is None:
+            roots.append(node)
+        else:
+            by_id[node.parent_id].children.append(node)
+    return roots
+
+
 _BUILTIN_NETWORKS = {"bridge", "host", "none"}
 
 

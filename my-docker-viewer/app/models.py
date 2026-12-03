@@ -37,6 +37,59 @@ class Container:
 
 
 @dataclass
+class ImageNode:
+    """One local image as a node of the Images Tree screen's parent/child
+    hierarchy (`ImageRepository.lineage()`). Docker no longer reports an
+    image's parent at all (`.Parent` is gone from `docker image inspect` as
+    of Docker 29, and was empty for pulled/BuildKit images long before
+    that), so `parent_id` is *inferred*: image B is a child of image A when
+    A's ordered `RootFS.Layers` list is a strict prefix of B's - i.e. B was built
+    `FROM` A (or FROM something built FROM A that isn't present locally).
+    `parent_id` is the closest such image, `None` for a root.
+
+    One node per distinct image ID, not per tag - an image with several
+    tags (`python:3.12-slim` and `python:3.12.8-slim`, say) is the same
+    node, every tag listed in `repo_tags`."""
+
+    id: str  # short (12-char) ID, same form `docker image ls` reports
+    full_id: str
+    repo_tags: List[str]
+    created: str  # docker's raw RFC 3339 timestamp, lexicographically sortable
+    size_bytes: int
+    layers: List[str]
+    containers: int = 0
+    parent_id: Optional[str] = None
+    # Filled in by link_image_parents() once parents are linked.
+    children: List["ImageNode"] = field(default_factory=list)
+    # Labels of other images with this exact layer list - never linked as
+    # parent/child, see link_image_parents for why.
+    same_layers_as: List[str] = field(default_factory=list)
+
+    @property
+    def is_dangling(self) -> bool:
+        return not self.repo_tags
+
+    @property
+    def label(self) -> str:
+        if self.is_dangling:
+            return f"<none> ({self.id})"
+        return self.repo_tags[0]
+
+    @property
+    def reference(self) -> str:
+        """Same meaning as `Image.reference` - what to hand
+        `show_image_details`/`docker image rm`."""
+        return self.id if self.is_dangling else self.repo_tags[0]
+
+    @property
+    def layer_count(self) -> int:
+        return len(self.layers)
+
+    def descendant_count(self) -> int:
+        return sum(1 + child.descendant_count() for child in self.children)
+
+
+@dataclass
 class Image:
     """A single row from `docker image ls` (no `-a` - that flag also lists
     intermediate build-cache layers, which aren't things a user would ever

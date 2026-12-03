@@ -280,3 +280,10 @@ Perform the same in Volumes, images and Networks list (actions on top, filters b
 
 # container multi select
 like in images and volumes listing, "containers" listing must support multiple select with control and shift keys. when multiple selection, start, stop, remove actions can be applied when the selection allows it. you start all even if there's one selected that's already started. you stop all even if one of the selected is stopped. etc
+
+
+# image dependencies tree
+is there a way in docker to see the images dependency tree ? objective, show the images dependencies in a tree like UI. Don't implement first, let
+  me know if something like this is possible
+
+implement it in a separate Images Tree main tab. Also 

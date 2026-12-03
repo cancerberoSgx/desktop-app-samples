@@ -116,6 +116,33 @@ def _split_sql_statements(script: str) -> List[str]:
     return statements
 
 
+def _copy_to_clipboard(text: str) -> None:
+    if wx.TheClipboard.Open():
+        wx.TheClipboard.SetData(wx.TextDataObject(text))
+        wx.TheClipboard.Close()
+
+
+def _popup_copy_menu(window: wx.Window, label: str, text: str) -> None:
+    """Show a one-item context menu on `window` that copies `text`."""
+    menu = wx.Menu()
+    item = menu.Append(wx.ID_ANY, label)
+    menu.Bind(wx.EVT_MENU, lambda evt: _copy_to_clipboard(text), item)
+    window.PopupMenu(menu)
+    menu.Destroy()
+
+
+def _bind_copy_name_menu(list_ctrl: wx.ListCtrl, label: str) -> None:
+    """Right-click on a row of a report ListCtrl -> copy its first column."""
+
+    def on_right_click(event: wx.ListEvent) -> None:
+        index = event.GetIndex()
+        if index == wx.NOT_FOUND:
+            return
+        _popup_copy_menu(list_ctrl, label, list_ctrl.GetItemText(index, 0))
+
+    list_ctrl.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, on_right_click)
+
+
 class FieldsTab(wx.Panel):
     """Table fields: name, type and constraints."""
 
@@ -126,6 +153,7 @@ class FieldsTab(wx.Panel):
         self._list.InsertColumn(0, "Field", width=220)
         self._list.InsertColumn(1, "Type", width=120)
         self._list.InsertColumn(2, "Constraints", width=220)
+        _bind_copy_name_menu(self._list, "Copy Field Name")
         sizer.Add(self._list, 1, wx.EXPAND | wx.ALL, 12)
         self.SetSizer(sizer)
 
@@ -149,6 +177,7 @@ class IndexesTab(wx.Panel):
         self._list = wx.ListCtrl(self, style=wx.LC_REPORT | wx.BORDER_SUNKEN)
         self._list.InsertColumn(0, "Index", width=220)
         self._list.InsertColumn(1, "Columns", width=320)
+        _bind_copy_name_menu(self._list, "Copy Index Name")
         sizer.Add(self._list, 1, wx.EXPAND | wx.ALL, 12)
         self.SetSizer(sizer)
 
@@ -922,6 +951,7 @@ class DataExplorePage(wx.Panel):
         self._back_btn.Bind(wx.EVT_BUTTON, lambda evt: self._on_back())
         self._reload_btn.Bind(wx.EVT_BUTTON, self._on_reload)
         self._tables_list.Bind(wx.EVT_LISTBOX, self._on_table_selected)
+        self._tables_list.Bind(wx.EVT_CONTEXT_MENU, self._on_tables_context_menu)
         self._task_manager.subscribe(lambda status, label: self._update_reload_button_state())
 
     def load_datasource(self, datasource: Datasource) -> None:
@@ -980,6 +1010,19 @@ class DataExplorePage(wx.Panel):
         if index == wx.NOT_FOUND:
             return
         self._detail.load_table(self._datasource, self._tables[index])
+
+    def _on_tables_context_menu(self, event: wx.ContextMenuEvent) -> None:
+        # Copy the table under the cursor without changing the selection
+        # (selecting would trigger a load). Keyboard-invoked menus
+        # (position is wx.DefaultPosition) fall back to the selected item.
+        pos = event.GetPosition()
+        if pos == wx.DefaultPosition:
+            index = self._tables_list.GetSelection()
+        else:
+            index = self._tables_list.HitTest(self._tables_list.ScreenToClient(pos))
+        if index == wx.NOT_FOUND or index >= len(self._tables):
+            return
+        _popup_copy_menu(self._tables_list, "Copy Table Name", self._tables[index])
 
     # ------------------------------------------------------------------
     # Reload - discards this datasource's cached tables/columns/indexes
