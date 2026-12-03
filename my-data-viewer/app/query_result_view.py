@@ -1,14 +1,31 @@
 import math
+import weakref
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 
 import wx
 import wx.grid
 
+from . import cell_format
 from .drivers import CancelToken
 from .models import Datasource, QueryResult
 from .repositories import DatasourceRepository
 from .task_manager import TaskManager
+from .value_viewer_dialog import ValueViewerDialog
+
+# Copying more than this (characters) asks for confirmation first - building
+# and pushing a huge string through the clipboard can take a while.
+_COPY_CONFIRM_CHARS = 10 * 1024 * 1024
+
+# Every live grid, so a Preferences change (cell preview length) can
+# re-render all of them - see `refresh_all_grids()`.
+_live_grids: "weakref.WeakSet[_QueryResultGrid]" = weakref.WeakSet()
+
+
+def refresh_all_grids() -> None:
+    for grid in list(_live_grids):
+        if grid:  # False once the underlying wx window has been destroyed
+            grid.refresh_previews()
 
 
 def _quote_ident(name: str) -> str:
@@ -94,13 +111,33 @@ _COLUMN_HANDLE_GLYPH = "▤"
 class _QueryResultTable(wx.grid.GridTableBase):
     """Virtual data source for `_QueryResultGrid` - holds only whatever rows
     the owner last handed it (see `_QueryResultGrid.set_rows`), same
-    lazy/replace-in-place model the old `_QueryResultListCtrl.rows` used."""
+    lazy/replace-in-place model the old `_QueryResultListCtrl.rows` used.
+
+    `GetValue` never returns a raw value: wx calls it for every visible cell
+    on every repaint and measures the whole string, so a multi-MB text/json
+    cell would freeze scrolling and resizing. It returns a bounded one-line
+    preview instead (`cell_format.preview_text`), computed lazily the first
+    time a cell is drawn and cached until the rows change. The full value is
+    still in `rows` for copy and the value viewer."""
 
     def __init__(self, columns: List[str], rows: List[tuple]) -> None:
         super().__init__()
         self.columns = columns
         self.rows = rows
         self.column_labels = list(columns)
+        self._previews: dict = {}
+        self._null_attr = wx.grid.GridCellAttr()
+        self._null_attr.SetTextColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT))
+
+    def set_rows(self, rows: List[tuple]) -> None:
+        self.rows = rows
+        self._previews = {}
+
+    def clear_previews(self) -> None:
+        self._previews = {}
+
+    def GetRawValue(self, row: int, col: int):
+        return self.rows[row][col]
 
     def GetNumberRows(self) -> int:
         return len(self.rows)
@@ -112,8 +149,20 @@ class _QueryResultTable(wx.grid.GridTableBase):
         return False
 
     def GetValue(self, row: int, col: int):
-        value = self.rows[row][col]
-        return "" if value is None else str(value)
+        key = (row, col)
+        preview = self._previews.get(key)
+        if preview is None:
+            preview = cell_format.preview_text(self.rows[row][col])
+            self._previews[key] = preview
+        return preview
+
+    def GetAttr(self, row: int, col: int, kind):
+        if 0 <= row < len(self.rows) and 0 <= col < len(self.columns) and self.rows[row][col] is None:
+            # wx takes a reference to the attr it's handed - IncRef so our
+            # shared instance isn't freed out from under us.
+            self._null_attr.IncRef()
+            return self._null_attr
+        return None
 
     def SetValue(self, row: int, col: int, value) -> None:
         pass
@@ -145,6 +194,11 @@ class _QueryResultGrid(wx.grid.Grid):
         self.EnableEditing(False)
         self.SetSelectionMode(wx.grid.Grid.GridSelectCells)
         self.DisableDragRowSize()
+        # Overflow makes wx measure each cell's full text against its
+        # neighbours on every paint; previews are already bounded, but there's
+        # no reason to pay for it at all.
+        self.SetDefaultCellOverflow(False)
+        _live_grids.add(self)
 
         dc = wx.ClientDC(self)
         dc.SetFont(self.GetLabelFont())
@@ -154,6 +208,7 @@ class _QueryResultGrid(wx.grid.Grid):
 
         self.Bind(wx.grid.EVT_GRID_LABEL_LEFT_CLICK, self._on_label_left_click)
         self.Bind(wx.grid.EVT_GRID_CELL_RIGHT_CLICK, self._on_cell_right_click)
+        self.Bind(wx.grid.EVT_GRID_CELL_LEFT_DCLICK, self._on_cell_double_click)
         self.Bind(wx.grid.EVT_GRID_LABEL_RIGHT_CLICK, self._on_label_right_click)
         self.Bind(wx.EVT_KEY_DOWN, self._on_key_down)
 
@@ -167,7 +222,7 @@ class _QueryResultGrid(wx.grid.Grid):
     def set_rows(self, rows: List[tuple]) -> None:
         table = self.GetTable()
         old_count = table.GetNumberRows()
-        table.rows = rows
+        table.set_rows(rows)
         new_count = len(rows)
         if new_count > old_count:
             msg = wx.grid.GridTableMessage(
@@ -180,6 +235,11 @@ class _QueryResultGrid(wx.grid.Grid):
             )
             self.ProcessTableMessage(msg)
         self.ClearSelection()
+        self.ForceRefresh()
+
+    def refresh_previews(self) -> None:
+        """Re-render every cell, e.g. after the preview length changed."""
+        self.GetTable().clear_previews()
         self.ForceRefresh()
 
     def set_header_labels(self, labels: List[str]) -> None:
@@ -221,6 +281,7 @@ class _QueryResultGrid(wx.grid.Grid):
             self.SetGridCursor(row, col)
             self.SelectBlock(row, col, row, col)
         menu = wx.Menu()
+        self.Bind(wx.EVT_MENU, lambda evt: self._open_value_viewer(row, col), menu.Append(wx.ID_ANY, "View Value…"))
         self.Bind(wx.EVT_MENU, lambda evt: self._copy_selection_to_clipboard(), menu.Append(wx.ID_ANY, "Copy"))
         self.Bind(wx.EVT_MENU, lambda evt: self.SelectRow(row), menu.Append(wx.ID_ANY, "Select Row"))
         self.Bind(wx.EVT_MENU, lambda evt: self.SelectCol(col), menu.Append(wx.ID_ANY, "Select Column"))
@@ -243,11 +304,30 @@ class _QueryResultGrid(wx.grid.Grid):
         menu.Destroy()
 
     # ------------------------------------------------------------------
+    # Value viewer
+    # ------------------------------------------------------------------
+    def _on_cell_double_click(self, event: wx.grid.GridEvent) -> None:
+        self._open_value_viewer(event.GetRow(), event.GetCol())
+
+    def _open_value_viewer(self, row: int, col: int) -> None:
+        table = self.GetTable()
+        if not (0 <= row < table.GetNumberRows() and 0 <= col < table.GetNumberCols()):
+            return
+        dlg = ValueViewerDialog(self, table.columns[col], table.GetRawValue(row, col))
+        try:
+            dlg.ShowModal()
+        finally:
+            dlg.Destroy()
+
+    # ------------------------------------------------------------------
     # Clipboard
     # ------------------------------------------------------------------
     def _on_key_down(self, event: wx.KeyEvent) -> None:
-        if event.ControlDown() and event.GetKeyCode() == ord("C"):
+        key = event.GetKeyCode()
+        if event.ControlDown() and key == ord("C"):
             self._copy_selection_to_clipboard()
+        elif key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
+            self._open_value_viewer(self.GetGridCursorRow(), self.GetGridCursorCol())
         else:
             event.Skip()
 
@@ -264,11 +344,28 @@ class _QueryResultGrid(wx.grid.Grid):
         left = min(b.GetLeftCol() for b in blocks)
         right = max(b.GetRightCol() for b in blocks)
 
+        # Copies the *full* values (not the grid's truncated previews), with
+        # NULL as an empty field, same as before previews existed.
         table = self.GetTable()
         lines = []
+        total = 0
         for r in range(top, bottom + 1):
-            cells = [table.GetValue(r, c) if self.IsInSelection(r, c) else "" for c in range(left, right + 1)]
+            cells = [
+                cell_format.full_text(table.GetRawValue(r, c)) if self.IsInSelection(r, c) else ""
+                for c in range(left, right + 1)
+            ]
+            total += sum(len(cell) for cell in cells)
             lines.append("\t".join(cells))
+
+        if total > _COPY_CONFIRM_CHARS:
+            confirm = wx.MessageBox(
+                f"The selection is about {cell_format.format_size(total)} of text. Copy it to the clipboard anyway?",
+                "Copy",
+                wx.YES_NO | wx.ICON_QUESTION,
+                self,
+            )
+            if confirm != wx.YES:
+                return
         text = "\n".join(lines)
 
         if wx.TheClipboard.Open():

@@ -5,6 +5,7 @@ from urllib.parse import unquote, urlparse
 import wx
 import wx.stc as stc
 
+from app import cell_format
 from app.data_explore_page import DataExplorePage
 from app.datasources_page import DatasourcesPage
 from app.db.connection import get_connection
@@ -12,6 +13,8 @@ from app.db.migrator import run_migrations
 from app.db.paths import migrations_dir
 from app.models import Datasource, Script
 from app.pages import AboutPage
+from app.preferences_dialog import PreferencesDialog
+from app.query_result_view import refresh_all_grids
 from app.version import get_version
 from app.profiles_page import ProfilesPage
 from app.repositories import DatasourceRepository, ProfileRepository, ScriptRepository, SettingsRepository
@@ -150,6 +153,10 @@ class MainFrame(wx.Frame):
         self.script_repository = ScriptRepository(conn)
 
         self.active_profile_id = self._bootstrap_active_profile()
+
+        stored_preview_length = self.settings_repository.get_cell_preview_length()
+        if stored_preview_length is not None:
+            cell_format.set_preview_length(stored_preview_length)
 
         self.task_manager = TaskManager()
 
@@ -348,6 +355,8 @@ class MainFrame(wx.Frame):
         file_menu = wx.Menu()
         file_menu.Append(wx.ID_OPEN, "Open...\tCtrl+O")
         file_menu.AppendSeparator()
+        file_menu.Append(wx.ID_PREFERENCES, "Preferences...")
+        file_menu.AppendSeparator()
         file_menu.Append(wx.ID_EXIT, "Exit\tAlt+F4")
 
         help_menu = wx.Menu()
@@ -359,6 +368,7 @@ class MainFrame(wx.Frame):
         self.SetMenuBar(menu_bar)
 
         self.Bind(wx.EVT_MENU, self._on_open, id=wx.ID_OPEN)
+        self.Bind(wx.EVT_MENU, self._on_preferences, id=wx.ID_PREFERENCES)
         self.Bind(wx.EVT_MENU, self._on_exit, id=wx.ID_EXIT)
         self.Bind(wx.EVT_MENU, self._on_about, id=wx.ID_ABOUT)
 
@@ -388,6 +398,15 @@ class MainFrame(wx.Frame):
             # identically (extension-based type detection, existing-datasource
             # lookup, profile scoping).
             self._handle_dropped_file(dlg.GetPath())
+
+    def _on_preferences(self, event: wx.CommandEvent) -> None:
+        with PreferencesDialog(self, cell_format.get_preview_length()) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            length = dlg.get_cell_preview_length()
+        cell_format.set_preview_length(length)
+        self.settings_repository.set_cell_preview_length(cell_format.get_preview_length())
+        refresh_all_grids()
 
     def _on_exit(self, event: wx.CommandEvent) -> None:
         self.Close()

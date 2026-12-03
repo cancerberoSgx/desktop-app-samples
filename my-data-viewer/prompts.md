@@ -322,10 +322,24 @@ Note: When I execute pip install, it compiles wxwidgets and takes forever, do yo
 ---
 
 
+# error with large texts
+
+I've noticed that, if a db column has a very large text (1Mb), the UI freezes when trying to display the data  table on scroll. 
+can you create a new table test_large_values with text or other column types (json, jsonb, etc) so I can first reproduce the bug before you fix it (in the current  datasource "backend local") ? 
+
+just verified what I said, on scrolling to those large values in the "data" table , or on window resize (any time those values are rendered in UI), the UI freezes
+
+how would you solve this problem and which column types and how would you support ? Do you have any other questions or proposals before start ? 
+
+1. 300 is ok , can be a setting
+2. ok
+3. ok and also add Copy action
+4. confirmation prompt is fine
+5. yes
 
 
-
-
+# copy table name
+in the tables list, right clicking a table name have an option to copy the table name to clipboard.
 
 
 # FUTURE

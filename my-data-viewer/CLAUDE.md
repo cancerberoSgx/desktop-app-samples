@@ -122,6 +122,20 @@ Left `Sidebar` (icon buttons, `app/sidebar.py`) drives a `wx.Simplebook` in
 `profiles_page.py`/`profiles_dialog.py` and `datasources_page.py`/
 `datasources_dialog.py` for the pattern to follow when adding a new concept's screen.
 
+### Result grid and large values (`app/query_result_view.py`, `app/cell_format.py`)
+
+The results grid (`_QueryResultTable`) must **never return a raw/full value from
+`GetValue()`** - wx calls it for every visible cell on every repaint and measures the
+whole string, so a single 1 MB text/json cell froze scrolling/resizing for seconds
+(see `test_large_values` in the "backend local" postgres datasource for a repro
+table). It returns `cell_format.preview_text()` instead: bounded (Preferences >
+"Cell preview length", stored in `settings` as `cell_preview_length`, default 300),
+single-line, cached per page. Full values are only materialised on demand -
+`cell_format.full_text()` for copy (with a confirmation above 10 MB) and
+`ValueViewerDialog` (double-click / Enter / "View Value…") for viewing, which
+pretty-prints off the UI thread and splits >10k-char lines for display because
+Scintilla is equally slow with one multi-MB line.
+
 ### PyInstaller packaging gotchas (already bit us once - see git history)
 
 - **Always build with this project's own venv's pyinstaller**

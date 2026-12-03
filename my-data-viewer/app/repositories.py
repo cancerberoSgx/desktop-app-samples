@@ -8,6 +8,7 @@ from .models import ColumnInfo, Datasource, DatasourceField, IndexInfo, Profile,
 
 CURRENT_PROFILE_SETTING_KEY = "current_profile_id"
 LAST_DATASOURCE_SETTING_KEY = "last_datasource_id"
+CELL_PREVIEW_LENGTH_SETTING_KEY = "cell_preview_length"
 
 
 def _quote_ident(name: str) -> str:
@@ -414,3 +415,13 @@ class SettingsRepository:
 
     def set_last_datasource_id(self, datasource_id: Optional[int]) -> None:
         self.set(LAST_DATASOURCE_SETTING_KEY, str(datasource_id) if datasource_id is not None else None)
+
+    def get_cell_preview_length(self) -> Optional[int]:
+        value = self.get(CELL_PREVIEW_LENGTH_SETTING_KEY)
+        try:
+            return int(value) if value is not None else None
+        except ValueError:
+            return None
+
+    def set_cell_preview_length(self, length: int) -> None:
+        self.set(CELL_PREVIEW_LENGTH_SETTING_KEY, str(length))
