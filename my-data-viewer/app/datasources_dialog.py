@@ -269,7 +269,7 @@ class DatasourceDialog(wx.Dialog):
         sizer.Add(wx.StaticText(panel, label="Connection URL:"), 0, wx.BOTTOM, 4)
         self._url_ctrl = wx.TextCtrl(panel, value=datasource.url if datasource and datasource.url else "")
         sizer.Add(self._url_ctrl, 0, wx.EXPAND | wx.BOTTOM, 4)
-        hint = wx.StaticText(panel, label="e.g. postgresql://myuser:mypassword@localhost/searchmindai")
+        hint = wx.StaticText(panel, label="e.g. postgresql://user:password@localhost/mydb  or  mysql://user:password@localhost/mydb")
         hint.SetForegroundColour(wx.Colour(120, 120, 120))
         sizer.Add(hint, 0)
         panel.SetSizer(sizer)

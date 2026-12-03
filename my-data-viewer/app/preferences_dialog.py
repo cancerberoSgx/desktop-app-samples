@@ -5,10 +5,10 @@ from . import cell_format
 
 class PreferencesDialog(wx.Dialog):
     """App-wide (not per-profile) preferences, stored in the `settings`
-    key/value table by `MainFrame`. Currently just the grid's cell preview
-    length."""
+    key/value table by `MainFrame`: the grid's cell preview length and
+    whether the Objects tree lists system schemas."""
 
-    def __init__(self, parent: wx.Window, cell_preview_length: int) -> None:
+    def __init__(self, parent: wx.Window, cell_preview_length: int, show_system_schemas: bool = False) -> None:
         super().__init__(parent, title="Preferences")
 
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -38,6 +38,19 @@ class PreferencesDialog(wx.Dialog):
         hint.SetForegroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT))
         sizer.Add(hint, 0, wx.LEFT | wx.RIGHT, 16)
 
+        self._system_schemas_check = wx.CheckBox(self, label="Show system schemas in the Objects tree")
+        self._system_schemas_check.SetValue(show_system_schemas)
+        sizer.Add(self._system_schemas_check, 0, wx.LEFT | wx.RIGHT | wx.TOP, 16)
+        schemas_hint = wx.StaticText(
+            self,
+            label=(
+                "pg_catalog, information_schema, pg_toast… on Postgres, and SQLite's\n"
+                "internal sqlite_* tables. Off by default."
+            ),
+        )
+        schemas_hint.SetForegroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT))
+        sizer.Add(schemas_hint, 0, wx.LEFT | wx.RIGHT | wx.TOP, 16)
+
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, 16)
 
@@ -45,3 +58,6 @@ class PreferencesDialog(wx.Dialog):
 
     def get_cell_preview_length(self) -> int:
         return self._preview_length_ctrl.GetValue()
+
+    def get_show_system_schemas(self) -> bool:
+        return self._system_schemas_check.GetValue()

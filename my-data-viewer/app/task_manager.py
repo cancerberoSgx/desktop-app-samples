@@ -1,6 +1,8 @@
+from collections import OrderedDict
 from enum import Enum
 from typing import Any, Callable, List, Optional
 
+import wx
 import wx.lib.delayedresult as delayedresult
 
 """App-wide coordinator for any action that talks to a datasource - listing
@@ -42,6 +44,8 @@ class TaskManager:
         self._label: Optional[str] = None
         self._on_cancel_requested: Optional[Callable[[], None]] = None
         self._listeners: List[Callable[[TaskStatus, Optional[str]], None]] = []
+        # key -> start() kwargs, run in insertion order once idle - see run_when_idle.
+        self._queued: "OrderedDict[str, dict]" = OrderedDict()
 
     def subscribe(self, callback: Callable[[TaskStatus, Optional[str]], None]) -> None:
         """`callback(status, label)` fires on every state change - `label`
@@ -109,9 +113,44 @@ class TaskManager:
                 self._label = None
                 self._on_cancel_requested = None
                 self._notify()
+                if self._queued:
+                    # Deferred so every listener/callback chained via
+                    # CallAfter from the task that just ended gets its turn
+                    # first, exactly like a direct start() would.
+                    wx.CallAfter(self._drain_queue)
 
         delayedresult.startWorker(_consumer, work)
         return True
+
+    def run_when_idle(self, key: str, **start_kwargs: Any) -> None:
+        """Like start(), but if another task is running, queue this one and
+        start it as soon as the app is idle instead of refusing it - for
+        loads the user implicitly asked for by navigating (expanding a tree
+        node, switching to a details tab) while e.g. a table's data is
+        still loading. A later call with the same `key` replaces a still-
+        queued one (only the latest request for that slot matters); a
+        dropped request is simply never started, so its callbacks must
+        not be relied on to clean up."""
+        self._queued.pop(key, None)
+        if not self.is_busy() and not self._queued:
+            self.start(**start_kwargs)
+            return
+        self._queued[key] = start_kwargs
+        if not self.is_busy():
+            wx.CallAfter(self._drain_queue)
+
+    def discard_queued(self, prefix: str = "") -> None:
+        """Forget queued run_when_idle requests whose key starts with `prefix`
+        (all of them by default) - e.g. when the datasource they were for
+        is no longer shown."""
+        for key in [k for k in self._queued if k.startswith(prefix)]:
+            del self._queued[key]
+
+    def _drain_queue(self) -> None:
+        if self.is_busy() or not self._queued:
+            return
+        _, start_kwargs = self._queued.popitem(last=False)
+        self.start(**start_kwargs)
 
     def cancel(self) -> None:
         if self._status != TaskStatus.RUNNING:

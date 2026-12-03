@@ -6,10 +6,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A wxPython desktop app for exploring databases and CSV files: users pick a **profile**,
 and everything else (currently just data sources) belongs to that profile. A data
-source can be queried for its tables/columns/indexes and via arbitrary SQL. `csv`/`json`
-are implemented via DuckDB, and `sqlite`/`postgres` via SQLAlchemy (see
-`app/drivers.py`); `mysql` can be saved as a record but raises `NotImplementedError`
-when queried.
+source can be browsed (schemas, tables, views, routines, sequences, types,
+triggers, ... and server-level settings/roles/sessions/locks/statistics - all
+read-only) and queried via arbitrary SQL. `csv`/`json` are implemented via DuckDB,
+and `sqlite`/`postgres`/`mysql` via SQLAlchemy (see `app/drivers.py`).
 
 ## Commands
 
@@ -73,13 +73,62 @@ rather than introducing an ORM or a different data-access style.
 1. CRUD against the local `datasources` sqlite table (scoped by `profile_id`).
 2. "Live" operations against the actual external source - `list_tables`,
    `list_columns`, `list_indexes`, `execute_sql` - which delegate through
-   `drivers.get_driver(datasource)` to a per-type driver class (`app/drivers.py`).
-   Only `CsvDriver` exists; it registers the CSV as a DuckDB view via the **relation
-   API** (`con.read_csv(path).create_view(name)`), deliberately not by
+   `drivers.get_driver(datasource)` to a per-type driver class (`app/drivers.py`:
+   `CsvDriver`/`JsonDriver` on a shared DuckDB base, and `SqliteDriver`/
+   `PostgresDriver`/`MysqlDriver` on `SqlAlchemyDriver`). The csv/json drivers
+   register the file as a DuckDB view via the **relation API**
+   (`con.read_csv(path).create_view(name)`), deliberately not by
    string-interpolating the file path into SQL (DuckDB also can't bind a `?`
    parameter inside `CREATE VIEW ... read_csv_auto(?)` - it raises `BinderException`,
-   which is why the relation API is used instead). Adding postgres/mysql support
-   means adding driver classes here and wiring them into `get_driver()`.
+   which is why the relation API is used instead). Adding another database means
+   a driver class here, wired into `get_driver()` and `driver_class()`, plus a
+   catalog module (see below). Table operations take an optional `schema`; build
+   SQL identifiers with `DatasourceRepository.qualified_name()` (backticks on
+   MySQL, double quotes elsewhere), never by hand-quoting with `"..."`.
+
+### Database objects and server views (`app/catalog/`, Objects / Server tabs)
+
+Data Explore's **Objects** tab (tree of schemas -> per-kind folders -> objects)
+and **Server** tab are driven entirely by each driver, through two layers:
+
+- **Static capabilities** (class attributes, readable on the UI thread with no
+  connection via `drivers.driver_class(type)` / the repository's
+  `object_kinds`, `detail_tabs`, `server_views`, `qualified_name`):
+  `OBJECT_KINDS` (tree folders, keys of `models.KIND_LABELS`), `DETAIL_TABS`
+  (kind -> extra tab titles shown between "Properties" and "DDL" - known up
+  front so tabs exist before any query) and `SERVER_VIEWS` (`ServerView`
+  entries; `live=True` ones offer auto-refresh).
+- **Live calls** (run through TaskManager): `list_schemas(include_system)`
+  -> `(schemas, default)`, `list_objects(schema)` -> `{kind: [DbObject]}`,
+  `get_object_details(DbObject)` -> `ObjectDetails` (properties + `DetailSection`s
+  + ddl), `get_server_view(key)` -> `QueryResult`.
+
+The SQL lives in one module per dialect under `app/catalog/` (`postgres.py`,
+`mysql.py`, `sqlite.py`, `duckdb_files.py`), returning the dialect-neutral
+models from `app/models.py`. The UI (`object_details_view.py`,
+`server_tab.py`, `ObjectsTab`/`TableDetailPanel` in `data_explore_page.py`)
+renders those generically - **supporting a new dialect or object kind means
+a catalog module + driver class attributes, not new UI.**
+
+Conventions:
+- Everything is **read-only** (product decision) - no kill session, refresh
+  matview, DROP, etc. without checking first.
+- Catalog connections are opened in AUTOCOMMIT (`_catalog_connection`) so on
+  postgres one failing section query doesn't abort the rest; build sections
+  with `catalog.common.section()`, which turns a failure into that section's
+  `error` instead of failing the whole object.
+- Missing privileges must surface as `catalog.common.PermissionDeniedError`
+  (`translate_error`/`is_permission_error` map psycopg2 `42501` and MySQL
+  errnos) - the UI shows them inline as "Permission denied", never as a popup.
+- Use `fetch_first_working()` where catalogs differ across versions/flavours
+  (MySQL vs MariaDB, old vs new Postgres).
+- MySQL: a datasource is one database, shown as the single schema.
+  Extension-owned and implicitly-created postgres objects are left out of the
+  tree. System schemas are hidden unless Preferences > "Show system schemas"
+  (`settings` key `show_system_schemas`) is on.
+- Loads the user triggers by navigating use `TaskManager.run_when_idle(key,
+  ...)` (queued until the single task slot is free, latest request per key
+  wins) instead of `start()`, which silently refuses while busy.
 
 ### Migrations (`app/db/migrations/*.sql`)
 
@@ -161,6 +210,9 @@ Scintilla is equally slow with one multi-MB line.
 - **Build via `pyinstaller --noconfirm mydataviewer.spec`**, not
   `pyinstaller ... main.py` - the latter regenerates/overwrites `mydataviewer.spec`
   from scratch, silently wiping the `datas` entry that bundles the SQL migrations.
+- **SQLAlchemy imports DBAPI drivers by name at runtime** (invisible to
+  PyInstaller's analysis) - `pymysql`/`psycopg2` are listed in the spec's
+  `hiddenimports`; add any new DBAPI driver there too.
 - **The runnable output is `dist/mydataviewer/mydataviewer`.** `build/` is
   PyInstaller's intermediate scratch directory and is never a complete, runnable
   tree - executing anything under it will fail to find shared libraries.

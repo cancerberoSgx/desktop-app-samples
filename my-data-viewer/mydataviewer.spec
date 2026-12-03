@@ -10,7 +10,9 @@ a = Analysis(
         ('app/db/migrations', 'app/db/migrations'),
         ('app/assets/icons', 'app/assets/icons'),
     ],
-    hiddenimports=[],
+    # SQLAlchemy imports DBAPI drivers by name at runtime, which PyInstaller
+    # can't see - list the ones the drivers in app/drivers.py rely on.
+    hiddenimports=['pymysql', 'psycopg2'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

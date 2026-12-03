@@ -1,13 +1,38 @@
 import os
 import re
 import threading
+import warnings
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Union
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 import duckdb
 import sqlalchemy
+from sqlalchemy.exc import DBAPIError, SAWarning
 
-from .models import ColumnInfo, Datasource, IndexColumnDetail, IndexDetails, IndexInfo, QueryResult
+from .catalog import duckdb_files as duckdb_catalog
+from .catalog import mysql as mysql_catalog
+from .catalog import postgres as postgres_catalog
+from .catalog import sqlite as sqlite_catalog
+from .catalog.common import PermissionDeniedError, translate_error
+from .models import (
+    ColumnInfo,
+    Datasource,
+    DbObject,
+    IndexColumnDetail,
+    IndexDetails,
+    IndexInfo,
+    ObjectDetails,
+    QueryResult,
+    ServerView,
+)
+
+__all__ = ["PermissionDeniedError"]  # re-exported for the UI
+
+# Column reflection meets types SQLAlchemy has no class for (postgres enums,
+# domains, composite types, PostGIS geometry, ...); it falls back to NullType
+# and the Fields tab shows the type name anyway, so the warning is noise.
+warnings.filterwarnings("ignore", message="Did not recognize type", category=SAWarning)
 
 
 class CancelToken:
@@ -67,7 +92,7 @@ class CancelToken:
 
 def get_driver(
     datasource: Datasource, column_types: Optional[Dict[str, str]] = None
-) -> Union["CsvDriver", "JsonDriver", "SqliteDriver", "PostgresDriver"]:
+) -> Union["CsvDriver", "JsonDriver", "SqliteDriver", "PostgresDriver", "MysqlDriver"]:
     """Return the driver object able to run operations against `datasource`.
     `column_types` (name -> DuckDB type) overrides auto-detection for csv -
     see DatasourceRepository, which loads them from `datasources_fields`."""
@@ -80,8 +105,65 @@ def get_driver(
     if datasource.type == "postgres":
         return PostgresDriver(datasource)
     if datasource.type == "mysql":
-        raise NotImplementedError("MySQL data sources are not implemented yet.")
+        return MysqlDriver(datasource)
     raise ValueError(f"Unknown datasource type: {datasource.type!r}")
+
+
+def driver_class(datasource_type: str) -> type:
+    """The driver class for a datasource type, for the static capability
+    queries (`object_kinds`, `detail_tabs`, `server_views`, `quote_ident`)
+    that the UI asks on its own thread - no connection, no construction."""
+    classes = {
+        "csv": CsvDriver,
+        "json": JsonDriver,
+        "sqlite": SqliteDriver,
+        "postgres": PostgresDriver,
+        "mysql": MysqlDriver,
+    }
+    if datasource_type not in classes:
+        raise ValueError(f"Unknown datasource type: {datasource_type!r}")
+    return classes[datasource_type]
+
+
+class _CatalogCapabilities:
+    """Static description of what a driver can browse - see "Database
+    objects and server views" in CLAUDE.md. Every driver class sets these
+    three from its catalog module:
+
+    - OBJECT_KINDS: the folders of the Objects tree (keys of KIND_LABELS).
+    - DETAIL_TABS: kind -> titles of the extra tabs its details show,
+      between the always-present "Properties" and "DDL" tabs. Known up
+      front so the UI can build tabs before any query runs.
+    - SERVER_VIEWS: the entries of the Server tab.
+
+    The live counterparts are `list_schemas`, `list_objects`,
+    `get_object_details` and `get_server_view` on each driver."""
+
+    OBJECT_KINDS: Tuple[str, ...] = ()
+    DETAIL_TABS: Dict[str, List[str]] = {}
+    SERVER_VIEWS: List[ServerView] = []
+
+    @classmethod
+    def object_kinds(cls) -> Tuple[str, ...]:
+        return cls.OBJECT_KINDS
+
+    @classmethod
+    def detail_tabs(cls, kind: str) -> List[str]:
+        return list(cls.DETAIL_TABS.get(kind, []))
+
+    @classmethod
+    def server_views(cls) -> List[ServerView]:
+        return list(cls.SERVER_VIEWS)
+
+    @staticmethod
+    def quote_ident(name: str) -> str:
+        return _quote_ident(name)
+
+    @classmethod
+    def qualified_name(cls, schema: Optional[str], name: str) -> str:
+        if not schema:
+            return cls.quote_ident(name)
+        return f"{cls.quote_ident(schema)}.{cls.quote_ident(name)}"
 
 
 def _table_name_for(file_path: str) -> str:
@@ -93,7 +175,92 @@ def _table_name_for(file_path: str) -> str:
     return name
 
 
-class CsvDriver:
+class _DuckDbFileDriver(_CatalogCapabilities):
+    """Shared behaviour of CsvDriver/JsonDriver: one file exposed as one
+    queryable view on a throwaway in-memory DuckDB connection. Subclasses
+    only say how to register the file (`_connect`)."""
+
+    FILE_FORMAT = ""
+    OBJECT_KINDS = duckdb_catalog.OBJECT_KINDS
+    DETAIL_TABS = duckdb_catalog.DETAIL_TABS
+    SERVER_VIEWS = duckdb_catalog.SERVER_VIEWS
+
+    def __init__(self, file_path: str, column_types: Optional[Dict[str, str]] = None):
+        self.file_path = file_path
+        self.table_name = _table_name_for(file_path)
+        self.column_types = column_types or {}
+
+    def list_tables(self) -> List[str]:
+        return [self.table_name]
+
+    def list_columns(self, table: str, schema: Optional[str] = None) -> List[ColumnInfo]:
+        con = self._connect()
+        try:
+            description = con.execute(f'SELECT * FROM "{self.table_name}" LIMIT 0').description
+            return [ColumnInfo(name=col[0], type=str(col[1])) for col in description]
+        finally:
+            con.close()
+
+    def list_indexes(self, table: str, schema: Optional[str] = None) -> List[IndexInfo]:
+        return []  # a file has no indexes
+
+    def get_index_details(self, table: str, index: str, schema: Optional[str] = None) -> IndexDetails:
+        raise NotImplementedError(f"A {self.FILE_FORMAT.upper()} file has no indexes.")
+
+    def test_connection(self) -> None:
+        """Raises if the file can't be opened/parsed by DuckDB."""
+        con = self._connect()
+        con.close()
+
+    def execute_sql(
+        self,
+        sql: str,
+        params: Optional[Sequence[object]] = None,
+        cancel_token: Optional[CancelToken] = None,
+    ) -> QueryResult:
+        con = self._connect()
+        if cancel_token is not None:
+            cancel_token._register(con.interrupt)
+        try:
+            cursor = con.execute(sql, params or [])
+            columns = [col[0] for col in cursor.description] if cursor.description else []
+            rows = cursor.fetchall()
+            return QueryResult(columns=columns, rows=rows)
+        finally:
+            if cancel_token is not None:
+                cancel_token._unregister(con.interrupt)
+            con.close()
+
+    # -- Objects tree / Server tab -------------------------------------
+    @classmethod
+    def qualified_name(cls, schema: Optional[str], name: str) -> str:
+        return cls.quote_ident(name)  # the view lives in DuckDB's default schema
+
+    def list_schemas(self, include_system: bool = False) -> Tuple[List[str], str]:
+        return ["main"], "main"
+
+    def list_objects(self, schema: str, include_system: bool = False) -> Dict[str, List[DbObject]]:
+        return {"table": [DbObject(kind="table", schema=schema, name=self.table_name)]}
+
+    def get_object_details(self, obj: DbObject) -> ObjectDetails:
+        con = self._connect()
+        try:
+            return duckdb_catalog.get_object_details(con, obj, self.file_path, self.FILE_FORMAT, self.column_types)
+        finally:
+            con.close()
+
+    def get_server_view(self, key: str) -> QueryResult:
+        con = self._connect()
+        try:
+            return duckdb_catalog.get_server_view(con, key, self.file_path)
+        finally:
+            con.close()
+
+    def _connect(self) -> duckdb.DuckDBPyConnection:
+        raise NotImplementedError
+
+
+class CsvDriver(_DuckDbFileDriver):
     """Exposes a single CSV file as one queryable SQL table, via DuckDB.
 
     Each call opens its own in-memory DuckDB connection and registers the
@@ -104,51 +271,7 @@ class CsvDriver:
     DuckDB auto-detect every column.
     """
 
-    def __init__(self, file_path: str, column_types: Optional[Dict[str, str]] = None):
-        self.file_path = file_path
-        self.table_name = _table_name_for(file_path)
-        self.column_types = column_types or {}
-
-    def list_tables(self) -> List[str]:
-        return [self.table_name]
-
-    def list_columns(self, table: str) -> List[ColumnInfo]:
-        con = self._connect()
-        try:
-            description = con.execute(f'SELECT * FROM "{self.table_name}" LIMIT 0').description
-            return [ColumnInfo(name=col[0], type=str(col[1])) for col in description]
-        finally:
-            con.close()
-
-    def list_indexes(self, table: str) -> List[IndexInfo]:
-        return []  # a CSV file has no indexes
-
-    def get_index_details(self, table: str, index: str) -> IndexDetails:
-        raise NotImplementedError("A CSV file has no indexes.")
-
-    def test_connection(self) -> None:
-        """Raises if the CSV can't be opened/parsed by DuckDB."""
-        con = self._connect()
-        con.close()
-
-    def execute_sql(
-        self,
-        sql: str,
-        params: Optional[Sequence[object]] = None,
-        cancel_token: Optional[CancelToken] = None,
-    ) -> QueryResult:
-        con = self._connect()
-        if cancel_token is not None:
-            cancel_token._register(con.interrupt)
-        try:
-            cursor = con.execute(sql, params or [])
-            columns = [col[0] for col in cursor.description] if cursor.description else []
-            rows = cursor.fetchall()
-            return QueryResult(columns=columns, rows=rows)
-        finally:
-            if cancel_token is not None:
-                cancel_token._unregister(con.interrupt)
-            con.close()
+    FILE_FORMAT = "csv"
 
     def _connect(self) -> duckdb.DuckDBPyConnection:
         con = duckdb.connect(":memory:")
@@ -158,7 +281,7 @@ class CsvDriver:
         return con
 
 
-class JsonDriver:
+class JsonDriver(_DuckDbFileDriver):
     """Exposes a single JSON file as one queryable SQL table, via DuckDB's
     JSON reader - handles a top-level array of objects and newline-delimited
     JSON (ndjson) alike, since DuckDB auto-detects the layout (`format="auto"`
@@ -169,51 +292,7 @@ class JsonDriver:
     override instead of letting DuckDB auto-detect every column.
     """
 
-    def __init__(self, file_path: str, column_types: Optional[Dict[str, str]] = None):
-        self.file_path = file_path
-        self.table_name = _table_name_for(file_path)
-        self.column_types = column_types or {}
-
-    def list_tables(self) -> List[str]:
-        return [self.table_name]
-
-    def list_columns(self, table: str) -> List[ColumnInfo]:
-        con = self._connect()
-        try:
-            description = con.execute(f'SELECT * FROM "{self.table_name}" LIMIT 0').description
-            return [ColumnInfo(name=col[0], type=str(col[1])) for col in description]
-        finally:
-            con.close()
-
-    def list_indexes(self, table: str) -> List[IndexInfo]:
-        return []  # a JSON file has no indexes
-
-    def get_index_details(self, table: str, index: str) -> IndexDetails:
-        raise NotImplementedError("A JSON file has no indexes.")
-
-    def test_connection(self) -> None:
-        """Raises if the JSON file can't be opened/parsed by DuckDB."""
-        con = self._connect()
-        con.close()
-
-    def execute_sql(
-        self,
-        sql: str,
-        params: Optional[Sequence[object]] = None,
-        cancel_token: Optional[CancelToken] = None,
-    ) -> QueryResult:
-        con = self._connect()
-        if cancel_token is not None:
-            cancel_token._register(con.interrupt)
-        try:
-            cursor = con.execute(sql, params or [])
-            columns = [col[0] for col in cursor.description] if cursor.description else []
-            rows = cursor.fetchall()
-            return QueryResult(columns=columns, rows=rows)
-        finally:
-            if cancel_token is not None:
-                cancel_token._unregister(con.interrupt)
-            con.close()
+    FILE_FORMAT = "json"
 
     def _connect(self) -> duckdb.DuckDBPyConnection:
         con = duckdb.connect(":memory:")
@@ -221,7 +300,7 @@ class JsonDriver:
         return con
 
 
-class SqlAlchemyDriver:
+class SqlAlchemyDriver(_CatalogCapabilities):
     """Base facade over a real SQL database, via SQLAlchemy - so adding
     another server-based driver (mysql, ...) means subclassing this and
     supplying a connection target, not re-implementing table/column/index
@@ -244,37 +323,79 @@ class SqlAlchemyDriver:
         finally:
             engine.dispose()
 
-    def list_columns(self, table: str) -> List[ColumnInfo]:
+    def list_columns(self, table: str, schema: Optional[str] = None) -> List[ColumnInfo]:
         engine = self._make_engine()
         try:
             inspector = sqlalchemy.inspect(engine)
-            pk_columns = set(inspector.get_pk_constraint(table).get("constrained_columns") or [])
+            pk_columns = set(inspector.get_pk_constraint(table, schema=schema).get("constrained_columns") or [])
+            single_unique = {
+                tuple(u["column_names"])[0]
+                for u in self._safe(lambda: inspector.get_unique_constraints(table, schema=schema), [])
+                if len(u.get("column_names") or []) == 1
+            }
+            foreign = {}
+            for fk in self._safe(lambda: inspector.get_foreign_keys(table, schema=schema), []):
+                for local, remote in zip(fk.get("constrained_columns") or [], fk.get("referred_columns") or []):
+                    target = fk.get("referred_table") or "?"
+                    if fk.get("referred_schema") and fk.get("referred_schema") != schema:
+                        target = f"{fk['referred_schema']}.{target}"
+                    foreign.setdefault(local, []).append(f"FK \u2192 {target}({remote})")
             columns = []
-            for col in inspector.get_columns(table):
+            for col in inspector.get_columns(table, schema=schema):
                 constraints = []
                 if col["name"] in pk_columns:
                     constraints.append("PRIMARY KEY")
                 if not col.get("nullable", True):
                     constraints.append("NOT NULL")
+                if col["name"] in single_unique:
+                    constraints.append("UNIQUE")
+                if col.get("identity"):
+                    constraints.append("IDENTITY")
+                elif col.get("autoincrement") is True and self._reports_autoincrement:
+                    constraints.append("AUTO_INCREMENT")
+                computed = col.get("computed")
+                if computed:
+                    constraints.append(f"GENERATED AS ({computed.get('sqltext')})")
+                constraints += foreign.get(col["name"], [])
+                default = col.get("default")
                 columns.append(
-                    ColumnInfo(name=col["name"], type=str(col["type"]), constraints=", ".join(constraints))
+                    ColumnInfo(
+                        name=col["name"],
+                        type=str(col["type"]),
+                        constraints=", ".join(constraints),
+                        default="" if default is None or computed else str(default),
+                        comment=col.get("comment") or "",
+                    )
                 )
             return columns
         finally:
             engine.dispose()
 
-    def list_indexes(self, table: str) -> List[IndexInfo]:
+    # Only MySQL's reflection sets autoincrement=True from the column's
+    # actual definition; other dialects report their default ("auto").
+    _reports_autoincrement = False
+
+    @staticmethod
+    def _safe(fetch: Callable[[], list], fallback: list) -> list:
+        """For optional column decorations: a dialect that can't reflect
+        them (NotImplementedError) just leaves them out."""
+        try:
+            return fetch()
+        except NotImplementedError:
+            return fallback
+
+    def list_indexes(self, table: str, schema: Optional[str] = None) -> List[IndexInfo]:
         engine = self._make_engine()
         try:
             inspector = sqlalchemy.inspect(engine)
             return [
                 IndexInfo(name=index["name"], columns=list(index["column_names"]))
-                for index in inspector.get_indexes(table)
+                for index in inspector.get_indexes(table, schema=schema)
             ]
         finally:
             engine.dispose()
 
-    def get_index_details(self, table: str, index: str) -> IndexDetails:
+    def get_index_details(self, table: str, index: str, schema: Optional[str] = None) -> IndexDetails:
         """Full metadata + CREATE statement for one index of `table` - only
         the per-dialect subclasses know how to read their catalogs."""
         raise NotImplementedError("Index details are not supported for this datasource type.")
@@ -295,7 +416,8 @@ class SqlAlchemyDriver:
     ) -> QueryResult:
         engine = self._make_engine()
         try:
-            sql = self._translate_placeholders(engine, sql)
+            if params:
+                sql = self._translate_placeholders(engine, sql)
             raw_conn = engine.raw_connection()
             interrupt = self._interrupt_for(raw_conn, engine.dialect.name) if cancel_token is not None else None
             if interrupt is not None:
@@ -303,7 +425,14 @@ class SqlAlchemyDriver:
             try:
                 cursor = raw_conn.cursor()
                 try:
-                    cursor.execute(sql, list(params or []))
+                    if params:
+                        cursor.execute(sql, list(params))
+                    else:
+                        # No parameters: hand the SQL over untouched. Passing an
+                        # empty list still makes "format"-style DBAPIs
+                        # (psycopg2, pymysql) %-interpolate it, which breaks a
+                        # literal '%' (LIKE 'a%') in a script.
+                        cursor.execute(sql)
                     columns = [col[0] for col in cursor.description] if cursor.description else []
                     rows = [tuple(row) for row in cursor.fetchall()]
                     return QueryResult(columns=columns, rows=rows)
@@ -318,6 +447,42 @@ class SqlAlchemyDriver:
 
     def _make_engine(self) -> sqlalchemy.engine.Engine:
         return sqlalchemy.create_engine(self.target)
+
+    # -- Objects tree / Server tab -------------------------------------
+    # Each call opens one AUTOCOMMIT connection (so on postgres a section
+    # query failing - typically on a missing privilege - doesn't abort the
+    # rest) and hands it to the dialect's catalog module. Permission
+    # failures surface as PermissionDeniedError.
+    CATALOG = None  # the app.catalog module for this dialect
+
+    @contextmanager
+    def _catalog_connection(self) -> Iterator[sqlalchemy.engine.Connection]:
+        engine = self._make_engine()
+        try:
+            with engine.connect() as conn:
+                conn = conn.execution_options(isolation_level="AUTOCOMMIT")
+                try:
+                    yield conn
+                except DBAPIError as exc:
+                    raise translate_error(exc) from exc
+        finally:
+            engine.dispose()
+
+    def list_schemas(self, include_system: bool = False) -> Tuple[List[str], str]:
+        with self._catalog_connection() as conn:
+            return self.CATALOG.list_schemas(conn, include_system)
+
+    def list_objects(self, schema: str, include_system: bool = False) -> Dict[str, List[DbObject]]:
+        with self._catalog_connection() as conn:
+            return self.CATALOG.list_objects(conn, schema)
+
+    def get_object_details(self, obj: DbObject) -> ObjectDetails:
+        with self._catalog_connection() as conn:
+            return self.CATALOG.get_object_details(conn, obj)
+
+    def get_server_view(self, key: str) -> QueryResult:
+        with self._catalog_connection() as conn:
+            return self.CATALOG.get_server_view(conn, key)
 
     @staticmethod
     def _interrupt_for(raw_conn, dialect_name: str) -> Optional[Callable[[], None]]:
@@ -357,9 +522,22 @@ class SqliteDriver(SqlAlchemyDriver):
     connection that "succeeds" against an empty db - `_make_engine` guards
     against that so a missing file surfaces as a clear error instead."""
 
+    CATALOG = sqlite_catalog
+    OBJECT_KINDS = sqlite_catalog.OBJECT_KINDS
+    DETAIL_TABS = sqlite_catalog.DETAIL_TABS
+    SERVER_VIEWS = sqlite_catalog.SERVER_VIEWS
+
     def __init__(self, datasource: Datasource):
         self.file_path = datasource.file_path
         super().__init__(sqlalchemy.engine.URL.create(drivername="sqlite", database=self.file_path))
+
+    def list_objects(self, schema: str, include_system: bool = False) -> Dict[str, List[DbObject]]:
+        with self._catalog_connection() as conn:
+            return sqlite_catalog.list_objects(conn, schema, include_system)
+
+    def get_server_view(self, key: str) -> QueryResult:
+        with self._catalog_connection() as conn:
+            return sqlite_catalog.get_server_view(conn, key, self.file_path or "")
 
     def _make_engine(self) -> sqlalchemy.engine.Engine:
         if not self.file_path or not os.path.exists(self.file_path):
@@ -373,7 +551,9 @@ class SqliteDriver(SqlAlchemyDriver):
     # parameters, unlike the PRAGMA statement form.
     _ORIGINS = {"c": "CREATE INDEX", "u": "UNIQUE constraint", "pk": "PRIMARY KEY constraint"}
 
-    def list_indexes(self, table: str) -> List[IndexInfo]:
+    # Only the "main" schema exists on these connections, so `schema` is
+    # accepted for interface parity and otherwise ignored.
+    def list_indexes(self, table: str, schema: Optional[str] = None) -> List[IndexInfo]:
         engine = self._make_engine()
         try:
             with engine.connect() as conn:
@@ -395,7 +575,7 @@ class SqliteDriver(SqlAlchemyDriver):
         finally:
             engine.dispose()
 
-    def get_index_details(self, table: str, index: str) -> IndexDetails:
+    def get_index_details(self, table: str, index: str, schema: Optional[str] = None) -> IndexDetails:
         engine = self._make_engine()
         try:
             with engine.connect() as conn:
@@ -501,11 +681,16 @@ class PostgresDriver(SqlAlchemyDriver):
     separate host/port/name/user/password fields - the URL wins if both are
     set."""
 
+    CATALOG = postgres_catalog
+    OBJECT_KINDS = postgres_catalog.OBJECT_KINDS
+    DETAIL_TABS = postgres_catalog.DETAIL_TABS
+    SERVER_VIEWS = postgres_catalog.SERVER_VIEWS
+
     def __init__(self, datasource: Datasource):
         super().__init__(_postgres_connection_target(datasource))
 
-    # Tables are listed via the inspector's default schema (current_schema()),
-    # so index lookups are scoped the same way. Native catalog queries are
+    # Index lookups are scoped to the given schema, or to the default one
+    # (current_schema()) when none is given. Native catalog queries are
     # used instead of inspector.get_indexes(), which leaves out the index
     # behind a PRIMARY KEY and doesn't expose method/size/definition etc.
     _CONSTRAINT_KINDS = {"p": "primary key", "u": "unique constraint", "x": "exclusion constraint"}
@@ -527,7 +712,7 @@ class PostgresDriver(SqlAlchemyDriver):
         LEFT JOIN pg_constraint con
                ON con.conindid = ix.indexrelid AND con.conrelid = ix.indrelid
               AND con.contype IN ('p', 'u', 'x')
-        WHERE n.nspname = current_schema() AND t.relname = :table
+        WHERE n.nspname = COALESCE(CAST(:schema AS text), current_schema()) AND t.relname = :table
         ORDER BY ix.indisprimary DESC, i.relname
     """
 
@@ -574,7 +759,8 @@ class PostgresDriver(SqlAlchemyDriver):
         LEFT JOIN pg_constraint con
                ON con.conindid = ix.indexrelid AND con.conrelid = ix.indrelid
               AND con.contype IN ('p', 'u', 'x')
-        WHERE n.nspname = current_schema() AND t.relname = :table AND i.relname = :index
+        WHERE n.nspname = COALESCE(CAST(:schema AS text), current_schema())
+          AND t.relname = :table AND i.relname = :index
     """
 
     # int2vector/oidvector subscripts are 0-based; non-key (INCLUDE)
@@ -596,11 +782,13 @@ class PostgresDriver(SqlAlchemyDriver):
         ORDER BY k
     """
 
-    def list_indexes(self, table: str) -> List[IndexInfo]:
+    def list_indexes(self, table: str, schema: Optional[str] = None) -> List[IndexInfo]:
         engine = self._make_engine()
         try:
             with engine.connect() as conn:
-                rows = conn.execute(sqlalchemy.text(self._LIST_INDEXES_SQL), {"table": table}).mappings().all()
+                rows = conn.execute(
+                    sqlalchemy.text(self._LIST_INDEXES_SQL), {"table": table, "schema": schema}
+                ).mappings().all()
         finally:
             engine.dispose()
         return [
@@ -613,12 +801,12 @@ class PostgresDriver(SqlAlchemyDriver):
             for row in rows
         ]
 
-    def get_index_details(self, table: str, index: str) -> IndexDetails:
+    def get_index_details(self, table: str, index: str, schema: Optional[str] = None) -> IndexDetails:
         engine = self._make_engine()
         try:
             with engine.connect() as conn:
                 info = conn.execute(
-                    sqlalchemy.text(self._INDEX_DETAILS_SQL), {"table": table, "index": index}
+                    sqlalchemy.text(self._INDEX_DETAILS_SQL), {"table": table, "index": index, "schema": schema}
                 ).mappings().first()
                 if info is None:
                     raise LookupError(f"Index {index!r} not found on table {table!r}.")
@@ -706,9 +894,82 @@ class PostgresDriver(SqlAlchemyDriver):
         )
 
 
+class MysqlDriver(SqlAlchemyDriver):
+    """MySQL / MariaDB via SQLAlchemy + PyMySQL (pure Python, so nothing to
+    compile or bundle). Like PostgresDriver it accepts a connection URL
+    (mysql://user:pass@host/dbname - the scheme is mapped onto the PyMySQL
+    driver) or the separate host/port/name/user/password fields. The
+    datasource must name a database: that database is the one schema the
+    Objects tree shows.
+
+    Identifiers are quoted with backticks: MySQL treats "..." as a string
+    literal unless the server runs with ANSI_QUOTES. PyMySQL has no way to
+    cancel a running statement from another thread, so Cancel abandons the
+    query (it runs to completion server-side, its result is discarded)."""
+
+    CATALOG = mysql_catalog
+    OBJECT_KINDS = mysql_catalog.OBJECT_KINDS
+    DETAIL_TABS = mysql_catalog.DETAIL_TABS
+    SERVER_VIEWS = mysql_catalog.SERVER_VIEWS
+    _reports_autoincrement = True
+
+    def __init__(self, datasource: Datasource):
+        super().__init__(_mysql_connection_target(datasource))
+
+    @staticmethod
+    def quote_ident(name: str) -> str:
+        return mysql_catalog.quote(name)
+
+    def list_indexes(self, table: str, schema: Optional[str] = None) -> List[IndexInfo]:
+        with self._catalog_connection() as conn:
+            return mysql_catalog.list_indexes(conn, schema or self._current_database(conn), table)
+
+    def get_index_details(self, table: str, index: str, schema: Optional[str] = None) -> IndexDetails:
+        with self._catalog_connection() as conn:
+            return mysql_catalog.get_index_details(conn, schema or self._current_database(conn), table, index)
+
+    @staticmethod
+    def _current_database(conn) -> str:
+        return conn.execute(sqlalchemy.text("SELECT DATABASE()")).scalar() or ""
+
+
+_URL_SCHEME_ALIASES = {
+    # SQLAlchemy only knows "postgresql"; "postgres://" is what Heroku & co hand out.
+    "postgres": "postgresql+psycopg2",
+    "postgresql": "postgresql+psycopg2",
+    # Without an explicit driver SQLAlchemy picks mysqlclient (MySQLdb), a C
+    # extension this app doesn't ship - PyMySQL is the one in requirements.txt.
+    "mysql": "mysql+pymysql",
+    "mariadb": "mariadb+pymysql",
+}
+
+
+def _normalize_url(url: str) -> str:
+    scheme, sep, rest = url.partition("://")
+    if not sep:
+        return url
+    return f"{_URL_SCHEME_ALIASES.get(scheme.lower(), scheme)}://{rest}"
+
+
+def _mysql_connection_target(datasource: Datasource) -> Union[str, sqlalchemy.engine.URL]:
+    if datasource.url:
+        return _normalize_url(datasource.url)
+    if not datasource.db_host or not datasource.db_name:
+        raise ValueError("MySQL datasource requires either a connection URL or a host and database name.")
+    return sqlalchemy.engine.URL.create(
+        drivername="mysql+pymysql",
+        username=datasource.db_user or None,
+        password=datasource.db_password or None,
+        host=datasource.db_host,
+        port=datasource.db_port,
+        database=datasource.db_name,
+        query={"charset": "utf8mb4"},
+    )
+
+
 def _postgres_connection_target(datasource: Datasource) -> Union[str, sqlalchemy.engine.URL]:
     if datasource.url:
-        return datasource.url
+        return _normalize_url(datasource.url)
     if not datasource.db_host or not datasource.db_name:
         raise ValueError(
             "Postgres datasource requires either a connection URL or a host and database name."

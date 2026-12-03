@@ -159,6 +159,7 @@ class MainFrame(wx.Frame):
         stored_preview_length = self.settings_repository.get_cell_preview_length()
         if stored_preview_length is not None:
             cell_format.set_preview_length(stored_preview_length)
+        self.show_system_schemas = self.settings_repository.get_show_system_schemas()
 
         self.task_manager = TaskManager()
 
@@ -201,6 +202,7 @@ class MainFrame(wx.Frame):
             self.script_repository,
             self.task_manager,
             on_back=self._go_to_datasources,
+            get_show_system_schemas=lambda: self.show_system_schemas,
         )
         self.book.AddPage(self.data_explore_page, "Data Explore")
         self.data_explore_page_index = self.book.GetPageCount() - 1
@@ -402,13 +404,18 @@ class MainFrame(wx.Frame):
             self._handle_dropped_file(dlg.GetPath())
 
     def _on_preferences(self, event: wx.CommandEvent) -> None:
-        with PreferencesDialog(self, cell_format.get_preview_length()) as dlg:
+        with PreferencesDialog(self, cell_format.get_preview_length(), self.show_system_schemas) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
                 return
             length = dlg.get_cell_preview_length()
+            show_system_schemas = dlg.get_show_system_schemas()
         cell_format.set_preview_length(length)
         self.settings_repository.set_cell_preview_length(cell_format.get_preview_length())
         refresh_all_grids()
+        if show_system_schemas != self.show_system_schemas:
+            self.show_system_schemas = show_system_schemas
+            self.settings_repository.set_show_system_schemas(show_system_schemas)
+            self.data_explore_page.on_system_schemas_changed()
 
     def _on_exit(self, event: wx.CommandEvent) -> None:
         self.Close()

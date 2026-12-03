@@ -28,6 +28,7 @@ class IndexDetailsDialog(wx.Dialog):
         datasource: Datasource,
         table: str,
         index: str,
+        schema: Optional[str] = None,
     ) -> None:
         super().__init__(
             parent,
@@ -97,7 +98,7 @@ class IndexDetailsDialog(wx.Dialog):
 
         task_manager.start(
             label=f"Loading index details: {datasource.name}.{table}.{index}",
-            work=lambda: repository.get_index_details(datasource, table, index),
+            work=lambda: repository.get_index_details(datasource, table, index, schema),
             on_success=self._show_details,
             on_error=self._show_error,
         )

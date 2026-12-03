@@ -1,18 +1,27 @@
 import os
 import sqlite3
 from time import sleep
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from . import drivers
-from .models import ColumnInfo, Datasource, DatasourceField, IndexDetails, IndexInfo, Profile, QueryResult, Script
+from .models import (
+    ColumnInfo,
+    Datasource,
+    DatasourceField,
+    DbObject,
+    IndexDetails,
+    IndexInfo,
+    ObjectDetails,
+    Profile,
+    QueryResult,
+    Script,
+    ServerView,
+)
 
 CURRENT_PROFILE_SETTING_KEY = "current_profile_id"
 LAST_DATASOURCE_SETTING_KEY = "last_datasource_id"
 CELL_PREVIEW_LENGTH_SETTING_KEY = "cell_preview_length"
-
-
-def _quote_ident(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
+SHOW_SYSTEM_SCHEMAS_SETTING_KEY = "show_system_schemas"
 
 
 class DatasourceRepository:
@@ -213,14 +222,55 @@ class DatasourceRepository:
     def list_tables(self, datasource: Datasource) -> List[str]:
         return self._driver_for(datasource).list_tables()
 
-    def list_columns(self, datasource: Datasource, table: str) -> List[ColumnInfo]:
-        return self._driver_for(datasource).list_columns(table)
+    def list_columns(self, datasource: Datasource, table: str, schema: Optional[str] = None) -> List[ColumnInfo]:
+        return self._driver_for(datasource).list_columns(table, schema=schema)
 
-    def list_indexes(self, datasource: Datasource, table: str) -> List[IndexInfo]:
-        return self._driver_for(datasource).list_indexes(table)
+    def list_indexes(self, datasource: Datasource, table: str, schema: Optional[str] = None) -> List[IndexInfo]:
+        return self._driver_for(datasource).list_indexes(table, schema=schema)
 
-    def get_index_details(self, datasource: Datasource, table: str, index: str) -> IndexDetails:
-        return self._driver_for(datasource).get_index_details(table, index)
+    def get_index_details(
+        self, datasource: Datasource, table: str, index: str, schema: Optional[str] = None
+    ) -> IndexDetails:
+        return self._driver_for(datasource).get_index_details(table, index, schema=schema)
+
+    # ------------------------------------------------------------------
+    # Objects tree / Server tab. The first group is static (what a type of
+    # datasource can show - safe to call on the UI thread, no connection);
+    # the second talks to the datasource and must run via TaskManager.
+    # ------------------------------------------------------------------
+    @staticmethod
+    def object_kinds(datasource: Datasource) -> Tuple[str, ...]:
+        return drivers.driver_class(datasource.type).object_kinds()
+
+    @staticmethod
+    def detail_tabs(datasource: Datasource, kind: str) -> List[str]:
+        return drivers.driver_class(datasource.type).detail_tabs(kind)
+
+    @staticmethod
+    def server_views(datasource: Datasource) -> List[ServerView]:
+        return drivers.driver_class(datasource.type).server_views()
+
+    @staticmethod
+    def qualified_name(datasource: Datasource, schema: Optional[str], name: str) -> str:
+        """`name` quoted (and schema-qualified when given) for this
+        datasource's SQL dialect - backticks on MySQL, double quotes
+        elsewhere."""
+        return drivers.driver_class(datasource.type).qualified_name(schema, name)
+
+    def list_schemas(self, datasource: Datasource, include_system: bool = False) -> Tuple[List[str], str]:
+        """(schemas, default schema)."""
+        return self._driver_for(datasource).list_schemas(include_system)
+
+    def list_objects(
+        self, datasource: Datasource, schema: str, include_system: bool = False
+    ) -> Dict[str, List[DbObject]]:
+        return self._driver_for(datasource).list_objects(schema, include_system)
+
+    def get_object_details(self, datasource: Datasource, obj: DbObject) -> ObjectDetails:
+        return self._driver_for(datasource).get_object_details(obj)
+
+    def get_server_view(self, datasource: Datasource, key: str) -> QueryResult:
+        return self._driver_for(datasource).get_server_view(key)
 
     def test_connection(self, datasource: Datasource) -> None:
         self._driver_for(datasource).test_connection()
@@ -258,7 +308,7 @@ class DatasourceRepository:
             if cancel_token is not None and cancel_token.is_cancelled:
                 break
             result = self.execute_sql(
-                datasource, f"SELECT * FROM {_quote_ident(table)}", cancel_token=cancel_token
+                datasource, f"SELECT * FROM {self.qualified_name(datasource, None, table)}", cancel_token=cancel_token
             )
             if cancel_token is not None and cancel_token.is_cancelled:
                 break
@@ -428,3 +478,9 @@ class SettingsRepository:
 
     def set_cell_preview_length(self, length: int) -> None:
         self.set(CELL_PREVIEW_LENGTH_SETTING_KEY, str(length))
+
+    def get_show_system_schemas(self) -> bool:
+        return self.get(SHOW_SYSTEM_SCHEMAS_SETTING_KEY) == "1"
+
+    def set_show_system_schemas(self, show: bool) -> None:
+        self.set(SHOW_SYSTEM_SCHEMAS_SETTING_KEY, "1" if show else "0")

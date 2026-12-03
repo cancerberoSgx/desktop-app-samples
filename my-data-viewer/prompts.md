@@ -352,9 +352,17 @@ I've noticed at least in linux, that when this app opens, the desktop icon is ge
 
 # other db concepts to display
 
-In the case of more advanced db servers like postgres or mysql, are there any other db concepts that we don't currently display like trigers, users, roles, settings, etc. Before implementing, try to list all the possible concepts remember that we plan to implement other relational  DBs 
+In the case of more advanced db servers like postgres or mysql, are there any other db concepts that we don't currently display like trigers, users, roles, settings, etc. Before implementing, try to list all the possible concepts remember that we plan to implement other relational  DBs and then proposals of how to represent all this new info in the UI. Ask questions if any before implementing anything
 
-
+Answers: 
+1. C
+2. for now read only
+3. for now just concepts of currently supported dbs plus mysql
+4. for now just one database
+5. your recommendation
+6. permission denied msg
+7. now
+8. yes
 
 
 

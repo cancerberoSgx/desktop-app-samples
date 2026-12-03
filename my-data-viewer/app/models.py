@@ -60,6 +60,8 @@ class ColumnInfo:
     name: str
     type: str
     constraints: str = ""
+    default: str = ""
+    comment: str = ""
 
 
 @dataclass
@@ -105,3 +107,100 @@ class IndexDetails:
 class QueryResult:
     columns: List[str]
     rows: List[tuple]
+
+
+# ----------------------------------------------------------------------
+# Database object browsing (Objects tree + Server tab) - see the
+# "Database objects and server views" section in CLAUDE.md.
+# ----------------------------------------------------------------------
+
+# Every object kind a driver may report, in the order the Objects tree
+# shows their folders. A driver only reports the kinds it supports
+# (`object_kinds()`), so e.g. sqlite never shows a "Functions" folder.
+KIND_LABELS = {
+    "table": "Tables",
+    "view": "Views",
+    "materialized_view": "Materialized Views",
+    "function": "Functions",
+    "procedure": "Procedures",
+    "sequence": "Sequences",
+    "type": "Types",
+    "trigger": "Triggers",
+    "event": "Events",
+}
+
+KIND_SINGULAR = {
+    "table": "Table",
+    "view": "View",
+    "materialized_view": "Materialized View",
+    "function": "Function",
+    "procedure": "Procedure",
+    "sequence": "Sequence",
+    "type": "Type",
+    "trigger": "Trigger",
+    "event": "Event",
+}
+
+# Kinds that hold rows, so the Objects tree opens them in the Fields/Data/
+# Indexes panel instead of the plain details panel.
+RELATION_KINDS = ("table", "view", "materialized_view")
+
+
+@dataclass(frozen=True)
+class DbObject:
+    """One object listed in the Objects tree. `name` is the bare name used
+    in SQL; `parent` is the owning table for objects only unique per table
+    (triggers), and `signature` the identity arguments of an overloadable
+    routine (postgres functions/procedures), so together with `schema`
+    and `kind` they identify the object exactly."""
+
+    kind: str
+    schema: str
+    name: str
+    parent: Optional[str] = None
+    signature: Optional[str] = None
+
+    @property
+    def display(self) -> str:
+        if self.signature is not None:
+            return f"{self.name}({self.signature})"
+        if self.parent:
+            return f"{self.name}  (on {self.parent})"
+        return self.name
+
+
+@dataclass
+class DetailSection:
+    """One tabular part of an object's details (its constraints, foreign
+    keys, triggers, grants, ...). `error` replaces the rows when that one
+    part couldn't be read - typically "Permission denied" - without failing
+    the rest of the details."""
+
+    title: str
+    columns: List[str]
+    rows: List[tuple] = field(default_factory=list)
+    error: Optional[str] = None
+
+
+@dataclass
+class ObjectDetails:
+    """Everything a driver can tell about one object: ordered (label,
+    value) properties, any number of tabular sections, and its DDL (or
+    source code). Rendered generically by `ObjectDetailsView`, so a new
+    kind or dialect only needs driver code, no new UI."""
+
+    properties: List[Tuple[str, str]] = field(default_factory=list)
+    sections: List[DetailSection] = field(default_factory=list)
+    ddl: str = ""
+
+
+@dataclass(frozen=True)
+class ServerView:
+    """One entry of the Server tab: a read-only server/instance-level list
+    (settings, roles, sessions, ...). `live` views change by the second
+    (sessions, locks, activity counters) and offer auto-refresh."""
+
+    key: str
+    title: str
+    description: str = ""
+    live: bool = False

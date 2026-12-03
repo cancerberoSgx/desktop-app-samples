@@ -39,13 +39,13 @@ class _Filter:
     value: str
 
 
-def _build_where(filters: List[_Filter]) -> Tuple[str, list]:
+def _build_where(filters: List[_Filter], quote: Callable[[str], str] = _quote_ident) -> Tuple[str, list]:
     if not filters:
         return "", []
     clauses = []
     params: list = []
     for f in filters:
-        ident = _quote_ident(f.column)
+        ident = quote(f.column)
         if f.operator == "LIKE":
             clauses.append(f"{ident} LIKE ?")
             params.append(f"%{f.value}%")
@@ -385,10 +385,16 @@ class TableQuerySource:
 
     is_async = True
 
-    def __init__(self, repository: DatasourceRepository, datasource: Datasource, table: str) -> None:
+    def __init__(
+        self, repository: DatasourceRepository, datasource: Datasource, table: str, schema: Optional[str] = None
+    ) -> None:
         self._repository = repository
         self.datasource = datasource
         self.table = table
+        self.schema = schema
+
+    def _quote(self, name: str) -> str:
+        return self._repository.qualified_name(self.datasource, None, name)
 
     def fetch(
         self,
@@ -399,8 +405,8 @@ class TableQuerySource:
         page_size: int,
         cancel_token: Optional[CancelToken] = None,
     ) -> Tuple[int, int, QueryResult]:
-        where_sql, where_params = _build_where(filters)
-        table_ident = _quote_ident(self.table)
+        where_sql, where_params = _build_where(filters, self._quote)
+        table_ident = self._repository.qualified_name(self.datasource, self.schema, self.table)
 
         count_result = self._repository.execute_sql(
             self.datasource, f"SELECT COUNT(*) FROM {table_ident}{where_sql}", where_params, cancel_token=cancel_token
@@ -413,7 +419,7 @@ class TableQuerySource:
         order_sql = ""
         if sort_column:
             direction = "ASC" if sort_ascending else "DESC"
-            order_sql = f" ORDER BY {_quote_ident(sort_column)} {direction}"
+            order_sql = f" ORDER BY {self._quote(sort_column)} {direction}"
 
         offset = clamped_page * page_size
         query = f"SELECT * FROM {table_ident}{where_sql}{order_sql} LIMIT ? OFFSET ?"
@@ -602,6 +608,17 @@ class QueryResultPanel(wx.Panel):
                 self._on_first_result = None
         else:
             self._reload_data(autosize=autosize, first=True)
+
+    def refresh_static(self, result: QueryResult) -> None:
+        """Swap in a fresh result for the same columns while keeping the
+        user's filters, sort and page (the Server tab's auto-refresh) -
+        falls back to a full `load()` when the columns changed or the
+        current source isn't a StaticQuerySource."""
+        if not isinstance(self._source, StaticQuerySource) or list(result.columns) != self._columns:
+            self.load(result.columns, StaticQuerySource(result))
+            return
+        self._source = StaticQuerySource(result)
+        self._reload_data()
 
     def clear(self) -> None:
         self._source = None

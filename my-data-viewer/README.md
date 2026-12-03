@@ -40,23 +40,32 @@ in the `schema_migrations` table, in filename order.
 
 ## Datasources
 
-A datasource has a `type` of `postgres`, `mysql` or `csv`. Only `csv` is wired up
-end-to-end right now:
+A datasource has a `type` of `postgres`, `mysql`, `sqlite`, `csv` or `json`; all
+of them are wired up end-to-end (`app/drivers.py`): csv/json through an
+in-memory [DuckDB](https://duckdb.org) view over the file, the others through
+SQLAlchemy (psycopg2 for Postgres, PyMySQL for MySQL/MariaDB).
 
-- **Create/edit/delete/list** datasources from the "Datasources" screen (list can
-  be filtered by name-contains and by type).
-- For a `csv` datasource, `file_path` is required. `DatasourceRepository` exposes
-  `list_tables`, `list_columns`, `list_indexes` and `execute_sql`, delegating to
-  `CsvDriver` (in `drivers.py`), which registers the CSV as a table in an
-  in-memory [DuckDB](https://duckdb.org) connection (via `read_csv_auto`) so SQL
-  can be run against it without loading the file into Python:
-  - `list_tables()` returns a single table named after the CSV file.
-  - `list_columns()` returns the CSV's column names, all typed `"text"`.
-  - `execute_sql(sql)` runs arbitrary SQL (e.g. `SELECT * FROM <table> ORDER BY
-    ... WHERE ...`) and returns `(columns, rows)`.
-- `postgres`/`mysql` can be saved as a datasource already (the schema and CRUD
-  support all their fields), but their driver operations raise
-  `NotImplementedError` until those drivers are built.
+Connecting to a datasource opens **Data Explore**, with these tabs:
+
+- **Objects** - a tree of schemas and, per schema, the object kinds the
+  database has: tables, views, materialized views, functions, procedures,
+  sequences, types (enums, domains, composite, range), triggers and MySQL
+  events. Tables and views show Fields / Data / Indexes plus Properties
+  (sizes, row estimates, vacuum/analyze stats, ...), Constraints, Foreign Keys,
+  Referenced By, Triggers, Partitions, Policies (row-level security), Grants,
+  Dependencies/Dependents and the generated DDL; other objects show their
+  properties, members/parameters/grants and source.
+- **Scripts** - saved SQL scripts per datasource.
+- **Server** - server-level information: overview, settings/variables, roles or
+  users, role memberships, privileges, extensions/plugins, tablespaces,
+  sessions, locks, transactions, database/table/index/query statistics and
+  replication (whatever the database offers). Live views can auto-refresh.
+- **Actions** - export data or schema to Parquet.
+
+Everything is read-only. Anything the datasource's database user isn't
+allowed to read shows a "Permission denied" message in place of the data.
+System schemas (`pg_catalog`, `information_schema`, ...) are hidden unless
+*Preferences > Show system schemas* is on.
 
 ## Setup
 
