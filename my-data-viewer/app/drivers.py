@@ -716,6 +716,21 @@ class PostgresDriver(SqlAlchemyDriver):
         ORDER BY ix.indisprimary DESC, i.relname
     """
 
+    # Kept out of _LIST_INDEXES_SQL: pg_relation_size() only stat()s the
+    # index's files (no page reads), but it takes an AccessShareLock on each
+    # index, which queues behind a pending ACCESS EXCLUSIVE (REINDEX, DROP
+    # INDEX, ALTER TABLE...). Running it separately under a short
+    # lock_timeout means such a wait costs only the sizes, not the listing.
+    _INDEX_SIZES_SQL = """
+        SELECT i.relname AS name, pg_relation_size(i.oid) AS size_bytes
+        FROM pg_index ix
+        JOIN pg_class i ON i.oid = ix.indexrelid
+        JOIN pg_class t ON t.oid = ix.indrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE n.nspname = COALESCE(CAST(:schema AS text), current_schema()) AND t.relname = :table
+    """
+    _INDEX_SIZES_LOCK_TIMEOUT = "2s"
+
     _INDEX_DETAILS_SQL = """
         SELECT i.oid AS oid,
                n.nspname AS schema,
@@ -786,9 +801,9 @@ class PostgresDriver(SqlAlchemyDriver):
         engine = self._make_engine()
         try:
             with engine.connect() as conn:
-                rows = conn.execute(
-                    sqlalchemy.text(self._LIST_INDEXES_SQL), {"table": table, "schema": schema}
-                ).mappings().all()
+                params = {"table": table, "schema": schema}
+                rows = conn.execute(sqlalchemy.text(self._LIST_INDEXES_SQL), params).mappings().all()
+                sizes = self._index_sizes(conn, params)
         finally:
             engine.dispose()
         return [
@@ -797,9 +812,23 @@ class PostgresDriver(SqlAlchemyDriver):
                 columns=list(row["columns"] or []),
                 kind=self._CONSTRAINT_KINDS.get(row["contype"])
                 or ("unique index" if row["is_unique"] else "index"),
+                size_bytes=sizes.get(row["name"]),
             )
             for row in rows
         ]
+
+    def _index_sizes(self, conn: sqlalchemy.engine.Connection, params: dict) -> Dict[str, int]:
+        """Index name -> bytes, or {} if that couldn't be had without
+        waiting on a lock (or failed otherwise) - the sizes are a nice to
+        have, never a reason for the Indexes tab to fail. Runs in a
+        savepoint so SET LOCAL and any error stay contained."""
+        try:
+            with conn.begin_nested():
+                conn.execute(sqlalchemy.text(f"SET LOCAL lock_timeout = '{self._INDEX_SIZES_LOCK_TIMEOUT}'"))
+                rows = conn.execute(sqlalchemy.text(self._INDEX_SIZES_SQL), params).all()
+        except DBAPIError:
+            return {}
+        return {name: int(size) for name, size in rows if size is not None}
 
     def get_index_details(self, table: str, index: str, schema: Optional[str] = None) -> IndexDetails:
         engine = self._make_engine()

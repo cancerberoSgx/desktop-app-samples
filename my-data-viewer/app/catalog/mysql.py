@@ -9,6 +9,8 @@ variant in turn.
 
 from typing import Dict, List, Tuple
 
+from sqlalchemy.exc import DBAPIError
+
 from ..models import DbObject, IndexColumnDetail, IndexDetails, IndexInfo, ObjectDetails, QueryResult, ServerView
 from .common import fetch_all, fetch_first_working, fetch_one, fetch_required, fetch_result, fmt, human_bytes, pivot, section
 
@@ -98,7 +100,38 @@ def list_indexes(conn, schema: str, table: str) -> List[IndexInfo]:
         if info is None:
             info = indexes[name] = IndexInfo(name=name, columns=[], kind=_index_kind(row))
         info.columns.append(_index_column_expression(row))
+    for name, size in _index_sizes(conn, schema, table).items():
+        if name in indexes:
+            indexes[name].size_bytes = size
     return sorted(indexes.values(), key=lambda i: (i.name != "PRIMARY", i.name))
+
+
+def _index_sizes(conn, schema: str, table: str) -> Dict[str, int]:
+    """Index name -> approximate bytes from InnoDB's persistent statistics
+    (pages x page size; refreshed by ANALYZE TABLE / auto-recalc). A cheap
+    primary-key lookup, no locks - but it needs SELECT on the `mysql`
+    schema, and non-InnoDB tables have no per-index figure, so any failure
+    just means no sizes ({}), never a failed Indexes tab. Partitions are
+    stored as `table#P#part` (`#p#` on some versions) and summed."""
+    try:
+        rows = fetch_all(conn, """
+            SELECT table_name, index_name, stat_value * @@innodb_page_size AS size_bytes
+            FROM mysql.innodb_index_stats
+            WHERE database_name = :s AND stat_name = 'size'
+              AND (table_name = :t OR table_name LIKE CONCAT(:t, '#%'))
+            """, {"s": schema, "t": table})
+    except DBAPIError:
+        return {}
+    partition_prefix = f"{table}#p#".lower()
+    sizes: Dict[str, int] = {}
+    for row in rows:
+        name = row["table_name"]
+        # LIKE treats _ and % in the table name as wildcards - re-check exactly.
+        if name != table and not name.lower().startswith(partition_prefix):
+            continue
+        if row["size_bytes"] is not None:
+            sizes[row["index_name"]] = sizes.get(row["index_name"], 0) + int(row["size_bytes"])
+    return sizes
 
 
 def get_index_details(conn, schema: str, table: str, index: str) -> IndexDetails:

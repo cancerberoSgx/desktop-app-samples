@@ -121,3 +121,12 @@ can you also add support for gemini-cli ? it's installed and I've made a sample 
 
 # tags
 being able to tag a conversatoin or a particular question or answer in a conversation. Objective: after reading, I can tag something as important or "performance" and quickly locate it in the future.
+
+---
+
+FUTURE
+
+# export all - backup
+
+I would like users to be able to backup the whole thing, this is folders, conversations and messages and all the data in them so they can backup and later restore everything to see their ai activity in the same UI on a different machine that could also have its own ai projects and conversations. 
+Analyze and propose features to implement this , may be the concept of "organizations" - load / save data for each of them ? or what else can you think about ? 

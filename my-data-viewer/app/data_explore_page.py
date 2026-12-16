@@ -2,6 +2,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import wx
 
+from .cell_format import format_size
 from .drivers import CancelToken
 from .index_details_dialog import IndexDetailsDialog
 from .models import KIND_LABELS, KIND_SINGULAR, RELATION_KINDS, ColumnInfo, Datasource, DbObject, IndexInfo, QueryResult, Script
@@ -175,10 +176,14 @@ class FieldsTab(wx.Panel):
 
 
 class IndexesTab(wx.Panel):
-    """Table indexes: name, kind and the columns each one covers.
-    Double-click / Enter / right-click > "View Index Details…" opens
-    `IndexDetailsDialog` with everything the driver knows about the index,
-    including its CREATE statement."""
+    """Table indexes: name, kind, on-disk size and the columns each one
+    covers. Clicking a column header sorts by it (again to reverse; Size
+    starts largest-first and unknown sizes always sort last); the choice
+    is kept while browsing other tables. Double-click / Enter / right-click
+    > "View Index Details…" opens `IndexDetailsDialog` with everything the
+    driver knows about the index, including its CREATE statement."""
+
+    _COL_NAME, _COL_KIND, _COL_SIZE, _COL_COLUMNS = range(4)
 
     def __init__(self, parent: wx.Window, repository: DatasourceRepository, task_manager: TaskManager) -> None:
         super().__init__(parent)
@@ -186,12 +191,17 @@ class IndexesTab(wx.Panel):
         self._task_manager = task_manager
         self._datasource: Optional[Datasource] = None
         self._table: Optional[DbObject] = None
+        self._indexes: List[IndexInfo] = []  # in the driver's order
+        self._sort_col: Optional[int] = None  # None = the driver's order
+        self._sort_ascending = True
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         self._list = wx.ListCtrl(self, style=wx.LC_REPORT | wx.BORDER_SUNKEN)
-        self._list.InsertColumn(0, "Index", width=220)
-        self._list.InsertColumn(1, "Kind", width=140)
-        self._list.InsertColumn(2, "Columns", width=320)
+        self._list.InsertColumn(self._COL_NAME, "Index", width=220)
+        self._list.InsertColumn(self._COL_KIND, "Kind", width=140)
+        self._list.InsertColumn(self._COL_SIZE, "Size", format=wx.LIST_FORMAT_RIGHT, width=100)
+        self._list.InsertColumn(self._COL_COLUMNS, "Columns", width=320)
+        self._list.Bind(wx.EVT_LIST_COL_CLICK, self._on_col_click)
         self._list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda evt: self._open_details(evt.GetIndex()))
         self._list.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self._on_right_click)
         sizer.Add(self._list, 1, wx.EXPAND | wx.ALL, 12)
@@ -200,16 +210,58 @@ class IndexesTab(wx.Panel):
     def load(self, datasource: Datasource, table: DbObject, indexes: List[IndexInfo]) -> None:
         self._datasource = datasource
         self._table = table
-        self._list.DeleteAllItems()
-        for row, index in enumerate(indexes):
-            self._list.InsertItem(row, index.name)
-            self._list.SetItem(row, 1, index.kind)
-            self._list.SetItem(row, 2, ", ".join(index.columns))
+        self._indexes = list(indexes)
+        self._populate()
 
     def clear(self) -> None:
         self._datasource = None
         self._table = None
+        self._indexes = []
         self._list.DeleteAllItems()
+
+    def _populate(self) -> None:
+        self._list.Freeze()
+        try:
+            self._list.DeleteAllItems()
+            for row, index in enumerate(self._sorted_indexes()):
+                self._list.InsertItem(row, index.name)
+                self._list.SetItem(row, self._COL_KIND, index.kind)
+                size = "" if index.size_bytes is None else format_size(index.size_bytes)
+                self._list.SetItem(row, self._COL_SIZE, size)
+                self._list.SetItem(row, self._COL_COLUMNS, ", ".join(index.columns))
+        finally:
+            self._list.Thaw()
+        if self._sort_col is None:
+            self._list.RemoveSortIndicator()
+        else:
+            self._list.ShowSortIndicator(self._sort_col, self._sort_ascending)
+
+    def _sorted_indexes(self) -> List[IndexInfo]:
+        if self._sort_col is None:
+            return self._indexes
+        if self._sort_col == self._COL_SIZE:
+            # Unknown sizes stay at the bottom whichever way round.
+            known = [i for i in self._indexes if i.size_bytes is not None]
+            unknown = [i for i in self._indexes if i.size_bytes is None]
+            known.sort(key=lambda i: i.size_bytes, reverse=not self._sort_ascending)
+            return known + unknown
+        text = {
+            self._COL_NAME: lambda i: i.name,
+            self._COL_KIND: lambda i: i.kind,
+            self._COL_COLUMNS: lambda i: ", ".join(i.columns),
+        }[self._sort_col]
+        return sorted(self._indexes, key=lambda i: text(i).lower(), reverse=not self._sort_ascending)
+
+    def _on_col_click(self, event: wx.ListEvent) -> None:
+        col = event.GetColumn()
+        if col < 0:
+            return
+        if col == self._sort_col:
+            self._sort_ascending = not self._sort_ascending
+        else:
+            self._sort_col = col
+            self._sort_ascending = col != self._COL_SIZE  # biggest first is the useful start
+        self._populate()
 
     def _on_right_click(self, event: wx.ListEvent) -> None:
         row = event.GetIndex()
@@ -624,9 +676,108 @@ class ObjectsTab(wx.Panel):
             self._show_message(self._summary_text(default, default_objects))
         self._on_loaded(datasource, [t.name for t in tables])
 
-    def reload(self) -> None:
-        if self._datasource is not None:
-            self.load_datasource(self._datasource)
+    def reload(self, report_missing: bool = True) -> None:
+        """Re-fetch the tree from the datasource (the caller has already
+        invalidated the caches) while keeping the user where they were:
+        the selected object stays selected - and so the same Fields/Data/
+        Indexes/... tab stays shown, with fresh content - and expanded
+        schemas/folders stay expanded. The current view and tree are left
+        on screen until the new listing arrives. If the selected object no
+        longer exists the user is told so (when `report_missing`) instead
+        of silently landing on some other table; a connection error is
+        reported the same way as on connect."""
+        datasource = self._datasource
+        if datasource is None:
+            return
+        if not self._schemas:  # the initial load never succeeded - nothing to keep
+            self.load_datasource(datasource)
+            return
+        selected = self._selected_obj
+        expanded = self._expanded_keys()
+        # Re-fetch every schema the user had opened, plus the selected
+        # object's, so the tree comes back the same and the selection can
+        # be checked against fresh data.
+        wanted = {key[1] for key in expanded if key[1] is not None}
+        if selected is not None:
+            wanted.add(selected.schema)
+        include_system = self._get_show_system_schemas()
+
+        def work() -> Tuple[List[str], str, Dict[str, Dict[str, List[DbObject]]]]:
+            schemas, default = self._repository.list_schemas(datasource, include_system)
+            objects = {
+                schema: self._repository.list_objects(datasource, schema, include_system)
+                for schema in [default, *sorted(wanted - {default})]
+                if schema in schemas
+            }
+            return schemas, default, objects
+
+        def on_success(payload) -> None:
+            schemas, default, objects = payload
+            self._cache.set_schemas(datasource, schemas, default)
+            for schema, schema_objects in objects.items():
+                self._cache.set_objects(datasource, schema, schema_objects)
+            if datasource is not self._datasource:
+                return
+            wx.CallAfter(self._on_reloaded, datasource, schemas, default, selected, report_missing)
+
+        def on_error(exc: Exception) -> None:
+            if datasource is not self._datasource:
+                return
+            self._selected_obj = None
+            self._table_panel.clear()
+            self._info_panel.clear()
+            self._show_message(f'Could not reload "{datasource.name}".\n\n{describe_load_error(exc)}', is_error=True)
+            wx.MessageBox(
+                f'Could not reload "{datasource.name}":\n\n{exc}',
+                "Reload",
+                wx.OK | wx.ICON_ERROR,
+                self,
+            )
+
+        self._task_manager.run_when_idle(
+            "navigation",
+            label=f"Reloading objects: {datasource.name}",
+            work=work,
+            on_success=on_success,
+            on_error=on_error,
+        )
+
+    def _on_reloaded(
+        self,
+        datasource: Datasource,
+        schemas: List[str],
+        default: str,
+        selected: Optional[DbObject],
+        report_missing: bool,
+    ) -> None:
+        if datasource is not self._datasource:
+            return
+        self._schemas = schemas
+        self._default_schema = default
+        self._loading_schemas = set()
+        # Forget the selection so re-selecting the same object reloads it
+        # (`_show_object` skips the object that's already shown).
+        self._selected_obj = None
+        self._rebuild_tree()
+        default_objects = self._cache.get_objects(datasource, default) or {}
+        self._on_loaded(datasource, [t.name for t in default_objects.get("table", [])])
+
+        if selected is None:
+            self._show_message(self._summary_text(default, default_objects))
+            return
+        schema_objects = self._cache.get_objects(datasource, selected.schema) or {}
+        if selected in schema_objects.get(selected.kind, []):
+            self._select_object(selected)
+            return
+
+        self._table_panel.clear()
+        self._info_panel.clear()
+        kind = KIND_SINGULAR.get(selected.kind, selected.kind).lower()
+        where = "" if self._flat() else f' in schema "{selected.schema}"'
+        message = f'The {kind} "{selected.display}"{where} no longer exists.'
+        self._show_message(message, is_error=True)
+        if report_missing:
+            wx.MessageBox(message, "Reload", wx.OK | wx.ICON_WARNING, self)
 
     def _load_schema(self, schema: str) -> None:
         datasource = self._datasource
@@ -780,8 +931,9 @@ class ObjectsTab(wx.Panel):
         if item is not None:
             self._tree.SelectItem(item)
             self._tree.EnsureVisible(item)
-        else:
-            self._show_object(obj)
+        # No-op if the selection event above already showed it; covers the
+        # item being filtered out, or already selected (no event fired).
+        self._show_object(obj)
 
     def _on_selection_changed(self, event: wx.TreeEvent) -> None:
         if self._rebuilding:
@@ -1366,6 +1518,7 @@ class DataExplorePage(wx.Panel):
         self._cache = TableMetadataCache()
         self._details_cache = DetailsCache()
         self._datasource: Optional[Datasource] = None
+        self._scripts_loaded_for: Optional[Datasource] = None
 
         outer = wx.BoxSizer(wx.VERTICAL)
 
@@ -1418,6 +1571,7 @@ class DataExplorePage(wx.Panel):
         # Requests queued for the previously shown datasource are moot now.
         self._task_manager.discard_queued()
         self._datasource = datasource
+        self._scripts_loaded_for = None
         # Must happen here, synchronously on the UI thread - everything
         # below (listing objects, loading columns/indexes, running scripts,
         # export) runs on a background thread via TaskManager and can't
@@ -1433,6 +1587,9 @@ class DataExplorePage(wx.Panel):
     def _on_objects_loaded(self, datasource: Datasource, tables: List[str]) -> None:
         if datasource is not self._datasource:
             return
+        if self._scripts_loaded_for is datasource:
+            return  # a Reload - don't reset the script selection/editor
+        self._scripts_loaded_for = datasource
         self._scripts_tab.load_datasource(datasource, tables)
         self._actions_tab.load_datasource(datasource)
 
@@ -1450,7 +1607,9 @@ class DataExplorePage(wx.Panel):
         if self._datasource is None:
             return
         self._cache.invalidate(self._datasource)
-        self._objects_tab.reload()
+        # A selected object in a now-hidden system schema just disappears -
+        # that's what the user asked for, not something to warn about.
+        self._objects_tab.reload(report_missing=False)
 
     # ------------------------------------------------------------------
     # Reload - discards this datasource's cached objects/columns/indexes/
@@ -1459,10 +1618,18 @@ class DataExplorePage(wx.Panel):
     def _on_reload(self, event: wx.CommandEvent) -> None:
         if self._datasource is None:
             return
-        self._cache.invalidate(self._datasource)
-        self._details_cache.invalidate(self._datasource)
-        self._server_tab.invalidate(self._datasource)
-        self.load_datasource(self._datasource)
+        datasource = self._datasource
+        self._task_manager.discard_queued()
+        self._cache.invalidate(datasource)
+        self._details_cache.invalidate(datasource)
+        self._server_tab.invalidate(datasource)
+        self._repository.warm_column_types(datasource)  # see load_datasource
+        # Unlike load_datasource, keep the user where they were: same
+        # object and detail tab in Objects, same view in Server, and the
+        # Scripts tab (local data only) untouched.
+        self._objects_tab.reload()
+        if self._notebook.GetCurrentPage() is self._server_tab:
+            self._server_tab.on_activated()
 
     def _update_reload_button_state(self) -> None:
         self._reload_btn.Enable(self._datasource is not None and not self._task_manager.is_busy())

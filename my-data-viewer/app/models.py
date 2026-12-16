@@ -72,6 +72,10 @@ class IndexInfo:
     # "unique constraint", "exclusion constraint", "unique index" or
     # "index" - so constraint-backed indexes are distinguishable in the list.
     kind: str = "index"
+    # On-disk size in bytes, or None when the driver can't tell cheaply
+    # (SQLite/no dbstat, MySQL without access to mysql.innodb_index_stats,
+    # a Postgres lock timeout) - shown blank and sorted last.
+    size_bytes: Optional[int] = None
 
 
 @dataclass
