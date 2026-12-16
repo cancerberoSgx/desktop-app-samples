@@ -365,6 +365,15 @@ Answers:
 8. yes
 
 
+---
+
+# remember on refresh
+
+issue: the reload button will reset the table and tab I was previously on. If user is seeing table B indexes or data tab, pressing refresh will keep them in the same table & tab with the refreshed info. If the table doesn't exists or db connection error on refresh, it shopuld inform the user of the error
+
+
+# display index size in table
+in screen table->indexes is it possible to add a "index size" column sortable ? or does it cost too much in db availability or time to render? just analyze and plan before implementation
 
 
 ---

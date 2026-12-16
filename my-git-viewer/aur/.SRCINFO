@@ -1,0 +1,18 @@
+pkgbase = my-git-viewer
+	pkgdesc = Native wxWidgets desktop app for browsing local git repositories
+	pkgver = 1.0.0
+	pkgrel = 1
+	url = https://github.com/cancerberoSgx/desktop-app-samples
+	arch = any
+	license = MIT
+	makedepends = git
+	depends = python
+	depends = python-wxpython
+	depends = git
+	provides = mygitviewer
+	conflicts = my-git-viewer-git
+	conflicts = mygitviewer
+	source = my-git-viewer::git+https://github.com/cancerberoSgx/desktop-app-samples.git#tag=my-git-viewer-v1.0.0
+	sha256sums = SKIP
+
+pkgname = my-git-viewer

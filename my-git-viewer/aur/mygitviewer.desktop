@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=My Git Viewer
+Comment=Browse the branches of local git repositories
+Exec=mygitviewer
+Terminal=false
+Categories=Development;RevisionControl;
+Icon=mygitviewer
+StartupWMClass=mygitviewer

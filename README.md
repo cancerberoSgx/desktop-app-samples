@@ -10,7 +10,7 @@ python  scripts/bump-app-version-complete.py my-data-viewer --patch
 
 Each app in this monorepo is versioned independently, with its own semver
 counter and its own git tag namespace: `<app>-v<major>.<minor>.<patch>`
-(e.g. `my-redis-viewer-v1.0.1`). All eight apps use this scheme; six of them
+(e.g. `my-redis-viewer-v1.0.1`). All nine apps use this scheme; seven of them
 (everything but my-file-viewer and my-image-editor) also have an AUR package that's versioned
 the same way - see `AUR.md` for the AUR-specific side of it.
 
@@ -24,7 +24,7 @@ For every app:
   `git describe`. Each app's `app/version.py::get_version()` reads it, and
   the Help > About menu item (plus a sidebar About page, for the apps that
   have one) displays it - `VERSION` is bundled alongside `main.py`/`app/`
-  in the PyInstaller spec's `datas`, and (for the six AUR-packaged apps)
+  in the PyInstaller spec's `datas`, and (for the seven AUR-packaged apps)
   in the PKGBUILD's `package()` too, so it's there to read either way.
 - **`scripts/bump-app-version.py <app> ...`** bumps `VERSION` and, for an
   app that has an AUR package, the matching `pkgver=`/`pkgrel=` lines in

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- My Git Viewer app icon (source). Regenerate the PNG/ICO/ICNS files next to it
+       after editing: python3 scripts/generate_icons.py -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#2d333b"/>
+  <!-- commit graph: a main line with a branch forking off it -->
+  <g fill="none" stroke-width="16" stroke-linecap="round">
+    <path d="M88 60 V196" stroke="#fb923c"/>
+    <path d="M88 160 C88 116 172 148 172 96" stroke="#38bdf8"/>
+  </g>
+  <g stroke="#2d333b" stroke-width="8">
+    <circle cx="88" cy="60" r="26" fill="#fb923c"/>
+    <circle cx="88" cy="196" r="26" fill="#fb923c"/>
+    <circle cx="172" cy="88" r="26" fill="#38bdf8"/>
+  </g>
+</svg>

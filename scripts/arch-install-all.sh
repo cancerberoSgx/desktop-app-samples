@@ -17,3 +17,7 @@ cd ../..
 cd my-documents-viewer/aur
 makepkg -si
 cd ../..
+
+cd my-git-viewer/aur
+makepkg -si
+cd ../..
