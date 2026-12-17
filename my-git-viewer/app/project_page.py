@@ -5,7 +5,7 @@ import wx
 from . import git_service
 from .async_task import AsyncTaskRunner
 from .branches_view import BranchesView
-from .models import Project
+from .models import Branch, Project
 from .repositories import SettingsRepository
 
 
@@ -21,6 +21,7 @@ class ProjectPage(wx.Panel):
         parent: wx.Window,
         settings_repository: SettingsRepository,
         on_back: Callable[[], None],
+        on_open_branch: Callable[[Project, Branch], None],
     ) -> None:
         super().__init__(parent)
         self._project: Optional[Project] = None
@@ -45,7 +46,7 @@ class ProjectPage(wx.Panel):
         header.Add(refresh_btn, 0, wx.ALIGN_CENTER_VERTICAL)
 
         notebook = wx.Notebook(self)
-        self._views = [BranchesView(notebook, settings_repository)]
+        self._views = [BranchesView(notebook, settings_repository, on_open_branch)]
         for view in self._views:
             notebook.AddPage(view, view.TITLE)
 

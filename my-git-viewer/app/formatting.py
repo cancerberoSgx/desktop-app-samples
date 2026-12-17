@@ -20,3 +20,10 @@ def format_timestamp(timestamp: int, relative: bool, now: float) -> str:
         if count:
             return f"{count} {unit}{'' if count == 1 else 's'} ago"
     return "just now"
+
+
+def format_changes(files: int, insertions: int, deletions: int) -> str:
+    """"3 files  +40 −12", or empty if nothing changed."""
+    if not files:
+        return ""
+    return f"{files:,} file{'' if files == 1 else 's'}  +{insertions:,} −{deletions:,}"

@@ -8,7 +8,11 @@ local git repositories.
   only removes it from the list; the folder is never touched.
 - **Branches:** every local branch with its creation date, last update, last commit
   and author. Click a header to sort; filter by name, creation and update date. The
-  current branch is in bold.
+  current branch is in bold. Double-click one (or press Enter) to open it.
+- **Branch details:** the branch's merges and rebases as a tree, next to its commits,
+  100 per page. Select a merge or rebase to see only the commits it brought in or
+  replayed; "Only this branch" hides commits already in the default branch. Below the
+  table are the selected commit's message and changed files. Alt+Left goes back.
 
 Requires `git` on the `PATH`.
 
@@ -22,6 +26,15 @@ of the branch's local reflog:
 - `—`: no reflog, or the repository uses git's newer `reftable` storage
 
 In a clone, it's the date the branch was created in that clone.
+
+## Merges and rebases
+
+- Merges are nested under the merge that brought them into the branch. Fast-forward
+  merges create no commit, so they can't be listed.
+- Git doesn't record rebases in the history. They come from the branch's local reflog,
+  so only those made in this clone, and not yet expired, are listed.
+- A merge's changes are counted against its first parent: everything it brought in.
+- The default branch is the one `origin` points to, otherwise `main` or `master`.
 
 ## Data storage
 

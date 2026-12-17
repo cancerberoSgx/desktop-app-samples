@@ -25,3 +25,13 @@ Answers:
 UI: don't show a sidebar, no about button in screen, only in help->about menu
 
 technical: assume git is installed locally. yes read-only for now
+
+# branch details
+
+when user double clicks a branch row, it enters into the branch details screen. This should be represented conceptually (app navigation) as a new level , ej:  project -> branch -> foo
+
+the branch details screen displays the merge/rebases in a vertical tree like structure at the left, and at the right a table with commits and its details (msg, changes, date, author, etc). Maybe is a good idea to paginate the commits table 
+
+do you have any questinos ? 
+
+when a commit is selected and user double clicks one of the files (added, modified, deleted) there changes should be displayed in a modal as a diff viewer, do you have any questions before start ? 

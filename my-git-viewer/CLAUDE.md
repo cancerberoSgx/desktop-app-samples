@@ -26,11 +26,15 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r test/requi
 ## Architecture
 
 - `app/frame.py` - composition root: opens SQLite, runs migrations, builds repositories,
-  and switches a `wx.Simplebook` between `ProjectsPage` and `ProjectPage`.
+  and switches a `wx.Simplebook` between the navigation levels: `ProjectsPage` >
+  `ProjectPage` > `BranchPage`.
 - `app/repositories.py` - plain SQL, one class per concept. Use only from the UI thread.
 - `app/git_service.py` - the only module that runs `git`. No wx, no SQLite. Every function
   blocks, so UI code calls it through `AsyncTaskRunner` (`app/async_task.py`).
-- `app/branch_table.py`, `app/formatting.py` - wx-free logic, so it can be tested.
+- `app/branch_table.py`, `app/branch_history.py`, `app/formatting.py` - wx-free logic,
+  so it can be tested.
+- `app/branch_page.py` - branch details. The history tree picks the `git log` revisions
+  that the paginated commits table shows (`HistoryEvent.revisions`).
 - `app/project_page.py` - project header plus the tabs. To add a git view, write a panel
   with the same methods as `BranchesView` and add it to `_views`. With more views,
   consider loading only the visible tab: currently all load on open.
@@ -38,6 +42,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r test/requi
 Details worth knowing:
 - `AsyncTaskRunner` ignores `run()` while busy. Loads that a newer one can supersede
   (`BranchesView.reload`) use a fresh runner each time and drop outdated results by id.
+- Git output that gets parsed must not depend on the user's git config: see `_LOG`.
+- Rebases are only known from the branch's reflog; history doesn't record them.
 - Branch creation dates are read straight from the first line of each reflog file, chosen
   because it's the fastest source. See the README for what `~` and `—` mean.
 - `_git_env()` removes inherited `GIT_DIR` etc., and PyInstaller's `LD_LIBRARY_PATH`.

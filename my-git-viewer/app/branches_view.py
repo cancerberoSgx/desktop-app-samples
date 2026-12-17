@@ -1,5 +1,5 @@
 import time
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 import wx
 
@@ -84,9 +84,15 @@ class BranchesView(wx.Panel):
 
     TITLE = "Branches"
 
-    def __init__(self, parent: wx.Window, settings_repository: SettingsRepository) -> None:
+    def __init__(
+        self,
+        parent: wx.Window,
+        settings_repository: SettingsRepository,
+        on_open_branch: Callable[[Project, Branch], None],
+    ) -> None:
         super().__init__(parent)
         self._settings = settings_repository
+        self._on_open_branch = on_open_branch
         self._project: Optional[Project] = None
         self._branches: List[Branch] = []
         self._load_id = 0
@@ -128,6 +134,8 @@ class BranchesView(wx.Panel):
         self._created_filter.Bind(wx.EVT_CHOICE, lambda event: self.refresh_table())
         self._updated_filter.Bind(wx.EVT_CHOICE, lambda event: self.refresh_table())
         self._list.Bind(wx.EVT_LIST_COL_CLICK, self._on_column_click)
+        # Double click or Enter.
+        self._list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._on_activated)
 
     def _make_age_filter(self) -> wx.Choice:
         choice = wx.Choice(self, choices=[label for label, _days in AGE_FILTERS])
@@ -203,6 +211,10 @@ class BranchesView(wx.Panel):
     def _set_count(self, text: str) -> None:
         self._count.SetLabel(text)
         self.Layout()
+
+    def _on_activated(self, event: wx.ListEvent) -> None:
+        if self._project is not None:
+            self._on_open_branch(self._project, self._list.branches[event.GetIndex()])
 
     def _on_column_click(self, event: wx.ListEvent) -> None:
         column = event.GetColumn()

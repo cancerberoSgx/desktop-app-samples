@@ -6,12 +6,14 @@ without a display.
 """
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from .models import Branch
+from .branch_history import build_merge_events, parse_rebase_events
+from .models import Branch, Commit, CommitPage, FileChange, HistoryEvent
 
 TIMEOUT_SECONDS = 30
 
@@ -23,6 +25,20 @@ _BRANCH_FIELDS = (
     "%(authorname)",
     "%(contents:subject)",
 )
+
+_COMMIT_FIELDS = ("%H", "%h", "%P", "%an", "%ae", "%at", "%cn", "%ct", "%s", "%B")
+
+# The user's git config can't be allowed to change output that gets parsed.
+_LOG = ("log", "--no-show-signature", "--no-color")
+
+_FILE_STATUSES = {
+    "A": "Added",
+    "C": "Copied",
+    "D": "Deleted",
+    "M": "Modified",
+    "R": "Renamed",
+    "T": "Type changed",
+}
 
 
 class GitError(Exception):
@@ -138,3 +154,118 @@ def _read_created(common_dir: Path, branch: str) -> Tuple[Optional[int], bool]:
         return int(fields[-2]), not fields[0].strip(b"0")
     except (IndexError, ValueError):
         return None, False
+
+
+def load_history(path: str, branch: str) -> List[HistoryEvent]:
+    """The branch's merges and rebases, newest first.
+
+    Merges come from the commits. Git doesn't record rebases there, so they
+    come from the local reflog: ones made elsewhere or expired are missing.
+    """
+    ref = f"refs/heads/{branch}"
+    parents = {}
+    tip = ""
+    for line in _run_git(path, "rev-list", "--parents", ref, "--").splitlines():
+        commit, *commit_parents = line.split()
+        tip = tip or commit
+        parents[commit] = commit_parents
+
+    merges = {}
+    for line in _run_git(path, *_LOG, "--merges", "--format=%H%x00%ct%x00%s", ref, "--").split("\n"):
+        if line:
+            commit, timestamp, subject = line.split("\0")
+            merges[commit] = (int(timestamp), subject)
+
+    reflog = _run_git(path, "reflog", "show", "--no-show-signature", "--no-color", "--date=unix",
+                      "--format=%H%x00%gd%x00%gs", ref, "--")
+    events = build_merge_events(tip, parents, merges) + parse_rebase_events(reflog)
+    return sorted(events, key=lambda event: event.timestamp, reverse=True)
+
+
+def list_commits(
+    path: str, branch: str, revisions: Sequence[str], only_branch: bool, skip: int, limit: int
+) -> CommitPage:
+    """One page of the commits selected by `revisions`, newest first.
+    `only_branch` leaves out the ones already in the default branch."""
+    default_branch, default_refs = _find_default_branch(path, branch)
+    selection = [*revisions, *(f"^{ref}" for ref in default_refs if only_branch), "--"]
+    total = int(_run_git(path, "rev-list", "--count", *selection))
+    output = _run_git(
+        path, *_LOG, "--shortstat", "-M", "--diff-merges=first-parent", f"--skip={skip}", f"--max-count={limit}",
+        f"--format=%x00{'%x00'.join(_COMMIT_FIELDS)}%x00", *selection,
+    )
+    # NUL can't appear in a commit, so the output is a flat sequence of the
+    # fields followed by the stats text, which is blank for empty commits.
+    values = output.split("\0")[1:]
+    size = len(_COMMIT_FIELDS) + 1
+    commits = [_parse_commit(values[i:i + size]) for i in range(0, len(values), size)]
+    return CommitPage(commits, total, default_branch)
+
+
+def _parse_commit(values: List[str]) -> Commit:
+    (full_hash, short_hash, parents, author, email, authored, committer, committed, subject, message, stats) = values
+
+    def count(noun: str) -> int:
+        match = re.search(rf"(\d+) {noun}", stats)
+        return int(match.group(1)) if match else 0
+
+    return Commit(
+        hash=full_hash,
+        short_hash=short_hash,
+        parents=tuple(parents.split()),
+        author=author,
+        author_email=email,
+        authored_at=int(authored),
+        committer=committer,
+        committed_at=int(committed),
+        subject=subject,
+        message=message.strip(),
+        files_changed=count("file"),
+        insertions=count("insertion"),
+        deletions=count("deletion"),
+    )
+
+
+def _find_default_branch(path: str, branch: str) -> Tuple[Optional[str], List[str]]:
+    """Name of the repository's default branch and the refs it has, local and
+    on origin: either one can be behind the other. (None, []) if `branch` is
+    the default branch or there isn't any."""
+    names = ["main", "master"]
+    prefix = "refs/remotes/origin/"
+    try:
+        origin_head = _run_git(path, "symbolic-ref", "--quiet", f"{prefix}HEAD").strip()
+        names.insert(0, origin_head[len(prefix):])
+    except GitError:
+        pass  # No origin, or it never recorded its default branch.
+    candidates = {name: [f"refs/heads/{name}", f"{prefix}{name}"] for name in names}
+    patterns = [ref for refs in candidates.values() for ref in refs]
+    existing = set(_run_git(path, "for-each-ref", "--format=%(refname)", *patterns).splitlines())
+    for name, refs in candidates.items():
+        found = [ref for ref in refs if ref in existing]
+        if found:
+            return (None, []) if name == branch else (name, found)
+    return None, []
+
+
+def list_changed_files(path: str, commit: Commit) -> List[FileChange]:
+    """Files changed by the commit, compared with its first parent."""
+    trees = [commit.parents[0], commit.hash] if commit.parents else ["--root", "--no-commit-id", commit.hash]
+    output = _run_git(path, "diff-tree", "-r", "-M", "-z", "--raw", "--numstat", *trees)
+    # First every file as ":<modes> <hashes> <status>", path(s); then every
+    # file again, in the same order, as "<added> TAB <deleted> TAB <path>",
+    # or with an empty path followed by both paths for renames.
+    tokens = iter(output.split("\0")[:-1])
+    files = []
+    counts = []
+    for token in tokens:
+        if token.startswith(":"):
+            status = token.rsplit(" ", 1)[1][0]
+            old_path = next(tokens) if status in "RC" else None
+            files.append((_FILE_STATUSES.get(status, status), next(tokens), old_path))
+        else:
+            added, deleted, file_path = token.split("\t", 2)
+            if not file_path:
+                next(tokens)
+                next(tokens)
+            counts.append((None, None) if added == "-" else (int(added), int(deleted)))
+    return [FileChange(*file, *count) for file, count in zip(files, counts)]
