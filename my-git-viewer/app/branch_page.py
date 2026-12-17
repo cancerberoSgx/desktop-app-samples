@@ -4,7 +4,8 @@ from typing import Callable, List, Optional, Tuple
 import wx
 
 from . import git_service
-from .async_task import AsyncTaskRunner
+from .async_task import LatestLoad
+from .diff_dialog import FileDiffDialog
 from .formatting import format_changes, format_timestamp
 from .models import Branch, Commit, CommitPage, FileChange, HistoryEvent, Project
 from .repositories import SettingsRepository
@@ -17,27 +18,6 @@ COL_COMMIT, COL_MESSAGE, COL_CHANGES, COL_DATE, COL_AUTHOR = range(5)
 COMMIT_COLUMNS = [("Commit", 95), ("Message", 240), ("Changes", 150), ("Date", 115), ("Author", 130)]
 COL_STATUS, COL_INSERTIONS, COL_DELETIONS, COL_FILE = range(4)
 FILE_COLUMNS = [("Status", 80), ("+", 55), ("−", 55), ("File", 500)]
-
-
-class _LatestLoad:
-    """Runs loads where a newer one supersedes those still in flight, whose
-    results are dropped."""
-
-    def __init__(self, window: wx.Window) -> None:
-        self._window = window
-        self._id = 0
-
-    def cancel(self) -> None:
-        self._id += 1
-
-    def run(self, work: Callable, on_success: Callable, on_error: Callable[[Exception], None]) -> None:
-        self._id += 1
-        load_id = self._id
-
-        def if_latest(callback: Callable) -> Callable:
-            return lambda result: callback(result) if load_id == self._id else None
-
-        AsyncTaskRunner(self._window).run(work, if_latest(on_success), if_latest(on_error))
 
 
 class HistoryTree(wx.TreeCtrl):
@@ -175,18 +155,18 @@ class FileListCtrl(wx.ListCtrl):
 
     def __init__(self, parent: wx.Window) -> None:
         super().__init__(parent, style=wx.LC_REPORT | wx.LC_VIRTUAL | wx.LC_SINGLE_SEL | wx.BORDER_SUNKEN)
-        self._files: List[FileChange] = []
+        self.files: List[FileChange] = []
         for column, (label, width) in enumerate(FILE_COLUMNS):
             align = wx.LIST_FORMAT_RIGHT if column in (COL_INSERTIONS, COL_DELETIONS) else wx.LIST_FORMAT_LEFT
             self.InsertColumn(column, label, format=align, width=width)
 
     def set_files(self, files: List[FileChange]) -> None:
-        self._files = files
+        self.files = files
         self.SetItemCount(len(files))
         self.Refresh()
 
     def OnGetItemText(self, row: int, column: int) -> str:
-        file = self._files[row]
+        file = self.files[row]
         if column == COL_STATUS:
             return file.status
         if column == COL_FILE:
@@ -213,9 +193,9 @@ class BranchPage(wx.Panel):
         self._event: Optional[HistoryEvent] = None
         self._page = 0
         self._sashes_placed = False
-        self._history_load = _LatestLoad(self)
-        self._commits_load = _LatestLoad(self)
-        self._files_load = _LatestLoad(self)
+        self._history_load = LatestLoad(self)
+        self._commits_load = LatestLoad(self)
+        self._files_load = LatestLoad(self)
         gray = wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT)
 
         projects_btn = wx.Button(self, label="Projects", style=wx.BORDER_NONE | wx.BU_EXACTFIT)
@@ -293,6 +273,8 @@ class BranchPage(wx.Panel):
         self._message = wx.TextCtrl(details, style=wx.TE_MULTILINE | wx.TE_READONLY)
         self._files = FileListCtrl(details)
         details.SplitVertically(self._message, self._files)
+        # Double click or Enter.
+        self._files.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._on_file_activated)
         return details
 
     def open_branch(self, project: Project, branch: Branch) -> None:
@@ -415,6 +397,19 @@ class BranchPage(wx.Panel):
         self._files_load.run(
             lambda: git_service.list_changed_files(path, commit), self._files.set_files, on_error
         )
+
+    def _on_file_activated(self, event: wx.ListEvent) -> None:
+        row = self._commits.GetFirstSelected()
+        if row == -1:
+            return
+        commit = self._commits.commits[row]
+        with FileDiffDialog(
+            self, self._settings, self._project.path, commit, self._files.files, event.GetIndex()
+        ) as dialog:
+            dialog.ShowModal()
+            # Leave the list at the last file seen.
+            self._files.Select(dialog.index)
+            self._files.Focus(dialog.index)
 
 
 def _describe(commit: Commit) -> str:

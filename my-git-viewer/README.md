@@ -13,6 +13,10 @@ local git repositories.
   100 per page. Select a merge or rebase to see only the commits it brought in or
   replayed; "Only this branch" hides commits already in the default branch. Below the
   table are the selected commit's message and changed files. Alt+Left goes back.
+- **File changes:** double-click a changed file (or press Enter) to see its diff, side by
+  side or unified, with syntax highlighting and the changed words marked. "Show whole
+  file" adds the unchanged parts. Alt+Up / Alt+Down go to the commit's other files.
+  Diffs are cut at 20,000 lines.
 
 Requires `git` on the `PATH`.
 

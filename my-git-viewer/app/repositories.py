@@ -6,6 +6,7 @@ from .models import Project
 LAST_PROJECT_SETTING_KEY = "last_project_id"
 REOPEN_LAST_PROJECT_SETTING_KEY = "reopen_last_project"
 RELATIVE_DATES_SETTING_KEY = "relative_dates"
+DIFF_SIDE_BY_SIDE_SETTING_KEY = "diff_side_by_side"
 
 
 class ProjectRepository:
@@ -93,3 +94,9 @@ class SettingsRepository:
 
     def set_relative_dates(self, relative: bool) -> None:
         self.set(RELATIVE_DATES_SETTING_KEY, "1" if relative else "0")
+
+    def get_diff_side_by_side(self) -> bool:
+        return self._get_bool(DIFF_SIDE_BY_SIDE_SETTING_KEY, default=True)
+
+    def set_diff_side_by_side(self, side_by_side: bool) -> None:
+        self.set(DIFF_SIDE_BY_SIDE_SETTING_KEY, "1" if side_by_side else "0")

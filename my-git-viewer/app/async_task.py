@@ -92,3 +92,24 @@ class AsyncTaskRunner:
                 self._busy = False
 
         delayedresult.startWorker(_consumer, work)
+
+
+class LatestLoad:
+    """Runs loads where a newer one supersedes those still in flight, whose
+    results are dropped."""
+
+    def __init__(self, window: wx.Window) -> None:
+        self._window = window
+        self._id = 0
+
+    def cancel(self) -> None:
+        self._id += 1
+
+    def run(self, work: Callable, on_success: Callable, on_error: Callable[[Exception], None]) -> None:
+        self._id += 1
+        load_id = self._id
+
+        def if_latest(callback: Callable) -> Callable:
+            return lambda result: callback(result) if load_id == self._id else None
+
+        AsyncTaskRunner(self._window).run(work, if_latest(on_success), if_latest(on_error))

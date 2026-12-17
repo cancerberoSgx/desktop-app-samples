@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from .branch_history import build_merge_events, parse_rebase_events
+from .file_diff import FileDiff, parse_patch
 from .models import Branch, Commit, CommitPage, FileChange, HistoryEvent
 
 TIMEOUT_SECONDS = 30
@@ -64,6 +65,11 @@ def _git_env() -> Dict[str, str]:
 
 
 def _run_git(path: str, *args: str) -> str:
+    """The command's output, with every line ending as "\\n"."""
+    return _run_git_exact(path, *args).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _run_git_exact(path: str, *args: str) -> str:
     if not os.path.isdir(path):
         raise GitError(f"Folder not found: {path}")
     try:
@@ -73,8 +79,6 @@ def _run_git(path: str, *args: str) -> str:
             env=_git_env(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=TIMEOUT_SECONDS,
             # Windows: don't flash a console window for every command.
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -84,8 +88,9 @@ def _run_git(path: str, *args: str) -> str:
     except OSError as exc:
         raise GitError(f"Could not run git: {exc}") from exc
     if result.returncode != 0:
-        raise GitError(result.stderr.strip() or f"git {args[0]} failed with exit code {result.returncode}")
-    return result.stdout
+        message = result.stderr.decode("utf-8", "replace").strip()
+        raise GitError(message or f"git {args[0]} failed with exit code {result.returncode}")
+    return result.stdout.decode("utf-8", "replace")
 
 
 def resolve_repo_root(path: str) -> str:
@@ -247,10 +252,14 @@ def _find_default_branch(path: str, branch: str) -> Tuple[Optional[str], List[st
     return None, []
 
 
+def _trees(commit: Commit) -> List[str]:
+    """`git diff-tree` arguments comparing the commit with its first parent."""
+    return [commit.parents[0], commit.hash] if commit.parents else ["--root", "--no-commit-id", commit.hash]
+
+
 def list_changed_files(path: str, commit: Commit) -> List[FileChange]:
     """Files changed by the commit, compared with its first parent."""
-    trees = [commit.parents[0], commit.hash] if commit.parents else ["--root", "--no-commit-id", commit.hash]
-    output = _run_git(path, "diff-tree", "-r", "-M", "-z", "--raw", "--numstat", *trees)
+    output = _run_git(path, "diff-tree", "-r", "-M", "-z", "--raw", "--numstat", *_trees(commit))
     # First every file as ":<modes> <hashes> <status>", path(s); then every
     # file again, in the same order, as "<added> TAB <deleted> TAB <path>",
     # or with an empty path followed by both paths for renames.
@@ -269,3 +278,15 @@ def list_changed_files(path: str, commit: Commit) -> List[FileChange]:
                 next(tokens)
             counts.append((None, None) if added == "-" else (int(added), int(deleted)))
     return [FileChange(*file, *count) for file, count in zip(files, counts)]
+
+
+def load_file_diff(path: str, commit: Commit, file: FileChange, whole_file: bool) -> FileDiff:
+    """What the commit changed in one of its list_changed_files(), with a few
+    lines around each change or with the whole file."""
+    # Both paths, or git wouldn't see a rename. "literal": no wildcards.
+    paths = [f":(literal){p}" for p in (file.old_path, file.path) if p]
+    # Exact output: a file's carriage returns aren't ends of lines here.
+    return parse_patch(_run_git_exact(
+        path, "diff-tree", "-r", "-M", "--patch", "--no-color", "--no-ext-diff", "--no-textconv",
+        f"--unified={10**8 if whole_file else 3}", *_trees(commit), "--", *paths,
+    ))
