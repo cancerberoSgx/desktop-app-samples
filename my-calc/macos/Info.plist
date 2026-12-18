@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template for dist/mycalc.app/Contents/Info.plist - the CI workflow
+  (.github/workflows/my-calc-build.yml) copies it into the bundle and
+  replaces __VERSION__ with the contents of ../VERSION.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>My Calc</string>
+  <key>CFBundleDisplayName</key>
+  <string>My Calc</string>
+  <key>CFBundleIdentifier</key>
+  <string>io.github.cancerberosgx.mycalc</string>
+  <key>CFBundleExecutable</key>
+  <string>mycalc</string>
+  <key>CFBundleIconFile</key>
+  <string>mycalc.icns</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__VERSION__</string>
+  <key>CFBundleVersion</key>
+  <string>__VERSION__</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.utilities</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>

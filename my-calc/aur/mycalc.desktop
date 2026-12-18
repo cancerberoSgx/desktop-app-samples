@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=My Calc
+Comment=Type a math expression, press Enter, see the result
+Exec=mycalc
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calculator;math;expression;
+Icon=mycalc
+StartupWMClass=mycalc

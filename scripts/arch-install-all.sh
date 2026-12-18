@@ -21,3 +21,7 @@ cd ../..
 cd my-git-viewer/aur
 makepkg -si
 cd ../..
+
+cd my-calc/aur
+makepkg -si
+cd ../..

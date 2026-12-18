@@ -1,9 +1,52 @@
 # AUR packaging
 
+## Install in local Arch
+
+Build and install any app straight from this repo's source with its
+`aur/PKGBUILD` - no AUR account or AUR helper needed (except for
+my-documents-viewer, see below).
+
+```sh
+# one-time: build tools
+sudo pacman -S --needed base-devel git
+
+# get the source
+git clone https://github.com/cancerberoSgx/desktop-app-samples.git
+cd desktop-app-samples
+
+# build + install one app (pulls its runtime deps from the official repos)
+cd my-git-viewer/aur        # or my-data-viewer, my-disk-viewer, my-docker-viewer,
+makepkg -si                 #    my-ai-code-viewer, my-redis-viewer, my-calc, ...
+cd ../..
+
+# run it
+mygitviewer
+```
+
+`makepkg -si` resolves deps with pacman (`-s`), builds the package and
+installs it (`-i`). Equivalent two-step form:
+`makepkg -s && sudo pacman -U my-git-viewer-*.pkg.tar.zst`. Binary names
+are listed in the table below.
+
+- **Which source gets built:** each PKGBUILD's `source=` points at the
+  app's release tag (`<app>-v<pkgver>`) on GitHub, so `makepkg` builds that
+  tagged release - not your working tree. To build uncommitted/untagged
+  local changes, see "Testing a PKGBUILD locally before publishing" below.
+- **my-documents-viewer:** its `python-fastembed` and `python-sqlite-vec`
+  deps are AUR-only, so `makepkg -si` can't resolve them. Install them first
+  with an AUR helper (`yay -S python-fastembed python-sqlite-vec`), or just
+  run `yay -Bi my-documents-viewer/aur` from the repo root instead.
+- **All apps at once:** `scripts/arch-install-all.sh` (run from the repo
+  root) loops `makepkg -si` over every app.
+- **Rebuilding** after a version bump: add `-f` (`makepkg -sif`) to
+  overwrite the previously built package file.
+- **Uninstall:** `sudo pacman -R <pkgname>` (e.g. `sudo pacman -R my-git-viewer`).
+
 Each of the seven wxPython apps listed below has an `aur/` directory with a
 PKGBUILD that installs it as a normal Arch Linux package - dynamically linked
 against the distro's own `python`/`python-wxpython`/etc, nothing bundled.
-All seven are now **versioned packages**, sourced from a per-app release tag
+my-calc, the one Rust app, has one too but works differently - see "my-calc
+(Rust)" below. All of them are now **versioned packages**, sourced from a per-app release tag
 rather than the rolling `main` branch (see "Per-app semver + versioned
 packages" below) - earlier revisions of these PKGBUILDs were `-git` (VCS)
 packages instead, back before any app had release tags; my-redis-viewer was
@@ -29,6 +72,7 @@ distributed via the PyInstaller builds only.
 | my-ai-code-viewer | `my-ai-code-viewer/aur/PKGBUILD` | `my-ai-code-viewer` | `myaicodeviewer` | - |
 | my-git-viewer | `my-git-viewer/aur/PKGBUILD` | `my-git-viewer` | `mygitviewer` | `git` |
 | my-redis-viewer | `my-redis-viewer/aur/PKGBUILD` | `my-redis-viewer` | `myredisviewer` | `python-redis` |
+| my-calc | `my-calc/aur/PKGBUILD` | `my-calc` | `mycalc` | none beyond the system X11/Wayland/OpenGL libs (compiled from source with `cargo`) |
 
 The `python-duckdb`, `python-sqlalchemy`, `python-psycopg2` and `python-redis`
 deps, as well as `python-wxpython` itself, are all in Arch's official
@@ -81,7 +125,22 @@ A `workflow_dispatch` run (no tag) still works for ad hoc test builds - it
 falls back to the old `<binary>-build.<run number>` release naming instead
 of a semver one.
 
-## How install works (all six PKGBUILDs follow this same shape)
+## my-calc (Rust)
+
+my-calc's PKGBUILD follows the
+[Arch Rust package guidelines](https://wiki.archlinux.org/title/Rust_package_guidelines)
+instead of the Python shape below: `arch=('x86_64' 'aarch64')` rather than
+`any`, `cargo` as a makedepend, `prepare()` runs `cargo fetch --locked`
+(the only step with network access, pinned by the committed `Cargo.lock`),
+`build()` runs `cargo build --frozen --release` and `check()` runs the unit
+tests. `package()` installs just the one binary to `/usr/bin/mycalc` - its
+version and window icon are compiled in - plus the `.desktop` file, the
+hicolor icons and the license. The runtime `depends` are the system
+libraries egui's windowing stack (winit/glutin) loads at runtime: OpenGL,
+xkbcommon, Wayland and X11. Releasing, local testing and publishing work
+exactly as for the other apps (sections above and below).
+
+## How install works (the wxPython apps' PKGBUILDs all follow this same shape)
 
 Every app's top-level Python package is literally named `app` (see e.g.
 `my-docker-viewer/app/frame.py`). Installing six different `app` packages

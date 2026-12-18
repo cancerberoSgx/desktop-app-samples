@@ -1,0 +1,68 @@
+# Maintainer: Sebastián Gurin (cancerberoSgx) <sebastian@devaiq.com>
+
+# Versioned package: builds my-calc from a tagged release (my-calc-v<pkgver>),
+# like every other app in this monorepo - see /AUR.md at the repo root for
+# the local-test/publish workflow.
+#
+# Unlike the wxPython apps (arch=any, a launcher script running main.py),
+# my-calc is a Rust program: makepkg compiles it from source into one native
+# binary, following the Arch Rust package guidelines
+# (https://wiki.archlinux.org/title/Rust_package_guidelines). It links
+# dynamically against the system's C libraries; winit/glutin (used by egui's
+# eframe) load the X11/Wayland/OpenGL libraries at runtime, hence the depends.
+
+pkgname=my-calc
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Tiny native calculator (Rust + egui): type an expression, press Enter, see the result"
+arch=('x86_64' 'aarch64')
+url="https://github.com/cancerberoSgx/desktop-app-samples"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'libgl' 'libxkbcommon' 'wayland' 'libx11' 'libxcursor' 'libxrandr' 'libxi')
+makedepends=('cargo' 'git')
+provides=('mycalc')
+conflicts=('my-calc-git' 'mycalc')
+source=("$pkgname::git+https://github.com/cancerberoSgx/desktop-app-samples.git#tag=my-calc-v$pkgver")
+sha256sums=('SKIP')
+
+_pkgsubdir=my-calc
+_bin=mycalc
+
+prepare() {
+  cd "$srcdir/$pkgname/$_pkgsubdir"
+  export RUSTUP_TOOLCHAIN=stable
+  # Download every dependency now (the only step allowed network access),
+  # pinned to the exact versions in the committed Cargo.lock.
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$srcdir/$pkgname/$_pkgsubdir"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$srcdir/$pkgname/$_pkgsubdir"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --release
+}
+
+package() {
+  local _src="$srcdir/$pkgname/$_pkgsubdir"
+
+  # The binary is self-contained: VERSION and the window icon are compiled
+  # into it (include_str!/include_bytes! in src/main.rs), so nothing else
+  # needs installing next to it.
+  install -Dm755 "$_src/target/release/$_bin" "$pkgdir/usr/bin/$_bin"
+  install -Dm644 "$_src/aur/$_bin.desktop" "$pkgdir/usr/share/applications/$_bin.desktop"
+  local _size
+  for _size in 16 24 32 48 64 128 256 512; do
+    install -Dm644 "$_src/assets/icons/$_bin-$_size.png" \
+      "$pkgdir/usr/share/icons/hicolor/${_size}x${_size}/apps/$_bin.png"
+  done
+  install -Dm644 "$_src/assets/icons/$_bin.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$_bin.svg"
+  install -Dm644 "$_src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

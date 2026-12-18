@@ -1,0 +1,26 @@
+pkgbase = my-calc
+	pkgdesc = Tiny native calculator (Rust + egui): type an expression, press Enter, see the result
+	pkgver = 1.0.0
+	pkgrel = 1
+	url = https://github.com/cancerberoSgx/desktop-app-samples
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	makedepends = cargo
+	makedepends = git
+	depends = gcc-libs
+	depends = glibc
+	depends = libgl
+	depends = libxkbcommon
+	depends = wayland
+	depends = libx11
+	depends = libxcursor
+	depends = libxrandr
+	depends = libxi
+	provides = mycalc
+	conflicts = my-calc-git
+	conflicts = mycalc
+	source = my-calc::git+https://github.com/cancerberoSgx/desktop-app-samples.git#tag=my-calc-v1.0.0
+	sha256sums = SKIP
+
+pkgname = my-calc

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>My Calc</title>
+<meta name="description" content="A tiny native calculator written in Rust with egui: type a math expression, press Enter, see the result. One small binary for Linux, macOS and Windows." />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="stylesheet" href="../assets/style.css" />
+<style>
+  body { --accent: #10b981; }
+  /* The app window is small and roughly 3:2, so show screenshots whole
+     instead of cropped to the gallery's default 16:10 / 21:9 boxes. */
+  .gallery .shot img { aspect-ratio: auto; object-fit: contain; }
+</style>
+</head>
+<body>
+
+<header class="topnav">
+  <div class="wrap">
+    <a class="brand" href="../index.html">Desktop Apps</a>
+    <nav>
+      <a href="https://github.com/cancerberoSgx/desktop-app-samples/tree/main/my-calc" target="_blank" rel="noopener">Source</a>
+      <a href="https://github.com/cancerberoSgx/desktop-app-samples/releases" target="_blank" rel="noopener">Releases</a>
+    </nav>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="wrap">
+    <div class="eyebrow">Rust &middot; egui &middot; Linux / macOS / Windows</div>
+    <h1>My Calc</h1>
+    <p class="tagline">
+      A tiny calculator that stays out of your way: type an expression like
+      <code>(123-45)*6/12</code>, press Enter, and the result appears below.
+      Copy the result or the expression with one click or one shortcut.
+    </p>
+
+    <div class="badges">
+      <span class="badge">Rust</span>
+      <span class="badge">egui</span>
+      <span class="badge">Single binary</span>
+      <span class="badge">Linux</span>
+      <span class="badge">macOS</span>
+      <span class="badge">Windows</span>
+    </div>
+
+    <!--
+      These point at the "mycalc-latest" rolling release, republished by
+      .github/workflows/my-calc-build.yml on every run (manual or tagged) - the
+      URLs are permanent and never need editing here. The "vX.Y.Z" text below
+      is stamped in by that same workflow's release job whenever a my-calc-v*
+      tag is pushed (see the root README.md's "Versioning" section) - don't
+      hand-edit it, it'll be overwritten by the next release.
+    -->
+    <div class="cta-row">
+      <a class="btn btn-primary" href="https://github.com/cancerberoSgx/desktop-app-samples/releases/download/mycalc-latest/mycalc-linux.zip">⬇ Download for Linux</a>
+      <a class="btn btn-primary" href="https://github.com/cancerberoSgx/desktop-app-samples/releases/download/mycalc-latest/mycalc-macos.zip">⬇ Download for macOS</a>
+      <a class="btn btn-primary" href="https://github.com/cancerberoSgx/desktop-app-samples/releases/download/mycalc-latest/mycalc-windows.zip">⬇ Download for Windows</a>
+    </div>
+    <div class="downloads-note">Prebuilt binaries via GitHub Releases &middot; unzip and run, no install &middot; <span id="version">v1.0.0</span></div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Screenshots</h2>
+    <p class="section-sub">A result, an error pointing at the problem, and the About dialog.</p>
+    <div class="gallery">
+      <div class="shot">
+        <img src="media/hero.png" alt="My Calc showing a two-line expression and its result, = 41">
+        <div class="caption">Multi-line expressions, result at the bottom</div>
+      </div>
+      <div class="shot">
+        <img src="media/error.png" alt="My Calc reporting that a parenthesis is never closed">
+        <div class="caption">Errors say what's wrong and where</div>
+      </div>
+      <div class="shot">
+        <img src="media/about.png" alt="The About dialog listing the keyboard shortcuts">
+        <div class="caption">Help &gt; About, with the keyboard shortcuts</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Features</h2>
+    <div class="features">
+      <div class="feature">
+        <h3>Type, Enter, done</h3>
+        <p>Enter calculates; Shift+Enter adds a line, so long expressions can be split up. The input shows three lines and scrolls beyond that.</p>
+      </div>
+      <div class="feature">
+        <h3>The usual operators</h3>
+        <p><code>+ - * / % ^</code>, parentheses, decimals and negative numbers, with normal math precedence: <code>-2^2</code> is <code>-4</code> and <code>2^3^2</code> is <code>512</code>.</p>
+      </div>
+      <div class="feature">
+        <h3>Copy in one keystroke</h3>
+        <p>Ctrl+C copies the result (unless you've selected text in the input), Ctrl+Shift+C copies the whole expression. Both also have copy buttons.</p>
+      </div>
+      <div class="feature">
+        <h3>Clear errors</h3>
+        <p>Instead of a cryptic failure, you get messages like "The '(' at position 5 is never closed" or "Division by zero at position 3".</p>
+      </div>
+      <div class="feature">
+        <h3>One small native binary</h3>
+        <p>Written in Rust with egui: a single self-contained executable per OS, no runtime to install, and it starts instantly.</p>
+      </div>
+      <div class="feature">
+        <h3>A starting point for learning</h3>
+        <p>The source is small and heavily commented: a hand-written recursive descent parser, immediate-mode UI, and packaging for AUR and GitHub Actions.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Quick start</h2>
+    <p class="section-sub">Grab a binary above, or build it from source with <a href="https://www.rust-lang.org/tools/install" target="_blank" rel="noopener">Rust</a> installed.</p>
+    <pre><code>git clone https://github.com/cancerberoSgx/desktop-app-samples.git
+cd desktop-app-samples/my-calc
+cargo run --release</code></pre>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>Part of the <a href="../index.html">Desktop Apps</a> collection.</div>
+    <div class="footer-links">
+      <a href="https://github.com/cancerberoSgx/desktop-app-samples/tree/main/my-calc" target="_blank" rel="noopener">Source</a>
+      <a href="https://github.com/cancerberoSgx/desktop-app-samples/releases" target="_blank" rel="noopener">Releases</a>
+    </div>
+  </div>
+</footer>
+
+<div class="lightbox"><div class="lightbox-content"></div></div>
+<script src="../assets/site.js"></script>
+
+</body>
+</html>

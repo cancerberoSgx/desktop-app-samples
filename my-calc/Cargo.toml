@@ -1,0 +1,39 @@
+# Cargo.toml is Rust's equivalent of requirements.txt + pyproject.toml: it
+# names the crate (package), its dependencies, and build settings. `cargo`
+# reads it, downloads the dependencies from crates.io, and pins their exact
+# versions in Cargo.lock (which is committed, so CI and the AUR build use the
+# same versions you tested with).
+[package]
+name = "my-calc"
+# No `version` here on purpose: the app's version lives only in ../VERSION
+# (the same source of truth every app in this repo uses, see the root
+# README's "Versioning" section). src/main.rs bakes it into the binary with
+# include_str!, so scripts/bump-app-version.py has nothing extra to keep in
+# sync. Cargo treats a missing version as 0.0.0, which nobody sees.
+edition = "2024"
+license = "MIT"
+description = "A tiny calculator: type a math expression, press Enter, see the result"
+publish = false
+
+# The installed binary is called `mycalc` (no dash), like mygitviewer etc.
+[[bin]]
+name = "mycalc"
+path = "src/main.rs"
+
+[dependencies]
+# eframe is egui's official "framework" crate: it opens the native window,
+# sets up OpenGL rendering and runs the event loop, then calls our App::ui
+# method every frame. egui itself comes in as eframe's dependency, re-exported
+# as `eframe::egui`.
+eframe = "0.38"
+
+# Only needed when building on Windows: embeds the .ico into mycalc.exe so
+# Explorer and the taskbar show the app icon (see build.rs).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+# Smaller and faster release binary, at the cost of a slower release build.
+lto = "thin"
+codegen-units = 1
+strip = true

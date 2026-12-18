@@ -1,0 +1,229 @@
+name: my-calc build
+
+on:
+  workflow_dispatch: {}
+  push:
+    tags:
+      - 'my-calc-v*'
+
+jobs:
+  # Same guard as the other apps' workflows: the pushed tag must match
+  # my-calc/VERSION (the source of truth src/main.rs compiles into the
+  # binary for Help > About), and later jobs reuse its value for filenames.
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version and verify it matches the tag (if any)
+        id: version
+        run: |
+          file_version="$(cat my-calc/VERSION)"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag_version="${GITHUB_REF_NAME#my-calc-v}"
+            if [ "$tag_version" != "$file_version" ]; then
+              echo "::error::tag $GITHUB_REF_NAME (version $tag_version) doesn't match my-calc/VERSION ($file_version)"
+              exit 1
+            fi
+          fi
+          echo "value=$file_version" >> "$GITHUB_OUTPUT"
+          echo "Building version $file_version"
+
+  # Unlike the wxPython apps there is no PyInstaller step: `cargo build
+  # --release` already produces one self-contained native executable per OS
+  # (VERSION and the window icon are compiled in). Each job just puts that
+  # binary into the same dist/ layout the other apps' zips use.
+  build:
+    needs: check-version
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+    defaults:
+      run:
+        working-directory: my-calc
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: mycalc-linux
+            dist-dir: dist/mycalc
+          - os: windows-latest
+            asset: mycalc-windows
+            dist-dir: dist/mycalc
+          - os: macos-latest
+            asset: mycalc-macos
+            dist-dir: dist/mycalc.app
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The macOS build is a universal binary (Apple Silicon + Intel), so
+      # that runner needs both targets installed.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      # Caches ~/.cargo and my-calc/target between runs, so only changed
+      # crates are recompiled.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: my-calc
+
+      # winit/glutin load X11, Wayland and OpenGL at runtime (dlopen), so the
+      # binary doesn't link them; these headers are only a safety net for
+      # crates whose build scripts look for them.
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libx11-dev libwayland-dev
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --locked
+          mkdir -p dist/mycalc
+          cp target/release/mycalc LICENSE dist/mycalc/
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --release --locked
+          mkdir -p dist/mycalc
+          cp target/release/mycalc.exe LICENSE dist/mycalc/
+
+      # Builds both architectures, merges them into one universal binary with
+      # lipo, and wraps it in a minimal .app bundle (Info.plist from
+      # macos/Info.plist with the version filled in, plus the .icns icon).
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          app=dist/mycalc.app/Contents
+          mkdir -p "$app/MacOS" "$app/Resources"
+          lipo -create -output "$app/MacOS/mycalc" \
+            target/aarch64-apple-darwin/release/mycalc \
+            target/x86_64-apple-darwin/release/mycalc
+          sed "s/__VERSION__/${VERSION}/g" macos/Info.plist > "$app/Info.plist"
+          cp assets/icons/mycalc.icns "$app/Resources/mycalc.icns"
+          plutil -lint "$app/Info.plist"
+          lipo -info "$app/MacOS/mycalc"
+
+      # Packaged ourselves (instead of letting upload-artifact zip the raw
+      # folder) so the same versioned .zip is both the run artifact and the
+      # release asset. `zip -y` keeps the .app bundle intact.
+      - name: Package archive (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cd "$(dirname '${{ matrix.dist-dir }}')"
+          zip -ry "${{ github.workspace }}/${{ matrix.asset }}-${{ env.VERSION }}.zip" "$(basename '${{ matrix.dist-dir }}')"
+
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "${{ matrix.dist-dir }}" -DestinationPath "${{ github.workspace }}\${{ matrix.asset }}-${{ env.VERSION }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}-${{ env.VERSION }}
+          path: ${{ matrix.asset }}-${{ env.VERSION }}.zip
+
+  # Publishes two GitHub Releases from the three zips above, exactly like
+  # the other apps' workflows:
+  #   - a versioned one (on the my-calc-v* tag, or mycalc-build.<run number>
+  #     for a workflow_dispatch test run), never touched again;
+  #   - "mycalc-latest", deleted and recreated every run, with unversioned
+  #     asset filenames, which is what docs/my-calc/index.html links to.
+  release:
+    needs: [build, check-version]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built archives
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect archives
+        run: |
+          mkdir -p release-assets
+          find artifacts -type f -name '*.zip' -exec cp {} release-assets/ \;
+          ls -la release-assets
+
+      - name: Determine release tag and title
+        id: release-info
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            echo "title=My Calc ${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=mycalc-build.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+            echo "title=My Calc build #${{ github.run_number }} (dev)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish versioned release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.release-info.outputs.tag }}" release-assets/*.zip \
+            --repo "${{ github.repository }}" \
+            --title "${{ steps.release-info.outputs.title }}" \
+            --notes "Built from commit ${{ github.sha }}."
+
+      - name: Strip version from filenames for the rolling "latest" release
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+        run: |
+          mkdir -p latest-assets
+          for f in release-assets/*.zip; do
+            unversioned="$(basename "$f" | sed "s/-${VERSION}\.zip$/.zip/")"
+            cp "$f" "latest-assets/$unversioned"
+          done
+          ls -la latest-assets
+
+      - name: Publish rolling "latest" release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete mycalc-latest --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          gh release create mycalc-latest latest-assets/*.zip \
+            --repo "${{ github.repository }}" \
+            --title "My Calc (latest build)" \
+            --notes "Always the most recent successful build. For version history, see releases prefixed mycalc-build.* and my-calc-v* tags."
+
+      # Same as my-redis-viewer-build.yml: commit the new version label to
+      # main (this job's runner has had no checkout so far), so the homepage
+      # shows the latest released version.
+      - name: Check out main to update the homepage version label
+        if: github.ref_type == 'tag'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Stamp version label into docs/my-calc/index.html
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+        run: |
+          sed -i "s|<span id=\"version\">v[^<]*</span>|<span id=\"version\">v${VERSION}</span>|" docs/my-calc/index.html
+          if git diff --quiet -- docs/my-calc/index.html; then
+            echo "docs/my-calc/index.html already at v${VERSION}, nothing to commit"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add docs/my-calc/index.html
+            git commit -m "docs(my-calc): bump version label to v${VERSION}"
+            git push origin main
+          fi

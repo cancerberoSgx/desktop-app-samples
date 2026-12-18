@@ -10,8 +10,9 @@ python  scripts/bump-app-version-complete.py my-data-viewer --patch
 
 Each app in this monorepo is versioned independently, with its own semver
 counter and its own git tag namespace: `<app>-v<major>.<minor>.<patch>`
-(e.g. `my-redis-viewer-v1.0.1`). All nine apps use this scheme; seven of them
-(everything but my-file-viewer and my-image-editor) also have an AUR package that's versioned
+(e.g. `my-redis-viewer-v1.0.1`). All the apps use this scheme, including
+my-calc (Rust + egui, the only non-Python app); most of them (everything but
+my-file-viewer and my-image-editor) also have an AUR package that's versioned
 the same way - see `AUR.md` for the AUR-specific side of it.
 
 For every app:
@@ -24,8 +25,13 @@ For every app:
   `git describe`. Each app's `app/version.py::get_version()` reads it, and
   the Help > About menu item (plus a sidebar About page, for the apps that
   have one) displays it - `VERSION` is bundled alongside `main.py`/`app/`
-  in the PyInstaller spec's `datas`, and (for the seven AUR-packaged apps)
+  in the PyInstaller spec's `datas`, and (for the AUR-packaged apps)
   in the PKGBUILD's `package()` too, so it's there to read either way.
+  my-calc is the exception to the mechanics, not the rule: it's a Rust
+  binary, so `src/main.rs` compiles `VERSION` straight into the executable
+  with `include_str!` - there's no file to bundle, and its `Cargo.toml`
+  deliberately has no `version` of its own, so `VERSION` stays the only
+  place to bump.
 - **`scripts/bump-app-version.py <app> ...`** bumps `VERSION` and, for an
   app that has an AUR package, the matching `pkgver=`/`pkgrel=` lines in
   `<app>/aur/PKGBUILD` together (and regenerates `.SRCINFO`), so the files
@@ -51,8 +57,8 @@ For every app:
 - The AUR side of this - the versioned-PKGBUILD scheme, publishing a
   package, and updating an already-published one - is documented in full
   in `AUR.md`.
-- **`docs/<app>/index.html`'s version label** (the five apps that have a
-  homepage - my-ai-code-viewer, my-data-viewer, my-disk-viewer,
+- **`docs/<app>/index.html`'s version label** (the apps that have a
+  homepage - my-ai-code-viewer, my-calc, my-data-viewer, my-disk-viewer,
   my-docker-viewer, my-redis-viewer) shows the current version next to the download buttons,
   e.g. `v1.0.1`, as a `<span id="version">` near the
   `downloads-note` div. The download buttons themselves keep pointing at
